@@ -460,6 +460,41 @@ public class ReportService {
                 .collect(Collectors.toList());
     }
 
+    // ─── Order-type-wise sales history ──────────────────────────────────────
+
+    public List<OrderTypeSalesDto> getOrderTypeSalesHistory(Instant from, Instant to, UUID orgId, UUID terminalId) {
+        List<Order> orders = fetchSaleOrdersLightweight(from, to, orgId, terminalId);
+
+        UUID clientId = TenantContext.getCurrentTenant();
+        UUID resolvedOrgId = orgId != null ? orgId : TenantContext.getCurrentOrg();
+        ZoneId zoneId = timezoneResolver.resolveTimezone(clientId, resolvedOrgId);
+
+        // key: date|orderType -> [count, amount]
+        Map<String, BigDecimal[]> buckets = new TreeMap<>();
+        for (Order o : orders) {
+            Instant orderTime = o.getOrderDate() != null ? o.getOrderDate() : o.getCreatedAt().atZone(zoneId).toInstant();
+            String date = LocalDateTime.ofInstant(orderTime, zoneId).toLocalDate().toString();
+            String type = o.getFulfillmentType() == null || o.getFulfillmentType().isBlank()
+                    ? "DINE_IN" : o.getFulfillmentType().trim().toUpperCase();
+            BigDecimal[] vals = buckets.computeIfAbsent(date + "|" + type,
+                    k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            vals[0] = vals[0].add(BigDecimal.ONE);
+            vals[1] = vals[1].add(safe(o.getGrandTotal()));
+        }
+
+        return buckets.entrySet().stream()
+                .map(e -> {
+                    String[] parts = e.getKey().split("\\|", 2);
+                    return OrderTypeSalesDto.builder()
+                            .date(parts[0])
+                            .orderType(parts[1])
+                            .orderCount(e.getValue()[0].longValue())
+                            .totalAmount(e.getValue()[1])
+                            .build();
+                })
+                .collect(Collectors.toList());
+    }
+
     // ─── Invoices (with filter) ─────────────────────────────────────────────
 
     public List<InvoiceReportDto> getInvoices(Instant from, Instant to, String filterType, UUID orgId, UUID terminalId) {

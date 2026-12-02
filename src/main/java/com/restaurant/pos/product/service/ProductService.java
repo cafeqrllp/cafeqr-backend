@@ -6,8 +6,10 @@ import com.restaurant.pos.common.tenant.TenantContext;
 import com.restaurant.pos.common.exception.ResourceNotFoundException;
 import com.restaurant.pos.common.service.SystemConfigurationService;
 import com.restaurant.pos.common.util.SecurityUtils;
+import com.restaurant.pos.inventory.repository.StockSnapshotRepository;
 import com.restaurant.pos.product.domain.Category;
 import com.restaurant.pos.product.domain.Product;
+import com.restaurant.pos.product.domain.ProductChannel;
 import com.restaurant.pos.product.domain.ProductRecipe;
 import com.restaurant.pos.product.domain.Uom;
 import com.restaurant.pos.product.domain.VariantGroup;
@@ -35,6 +37,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -49,6 +52,7 @@ public class ProductService {
     private final VariantOptionRepository variantOptionRepository;
     private final PricelistRepository pricelistRepository;
     private final SystemConfigurationService systemConfigurationService;
+    private final StockSnapshotRepository stockSnapshotRepository;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @org.springframework.context.annotation.Lazy
@@ -523,15 +527,18 @@ public class ProductService {
                     .mrp(product.getMrp())
                     .isAvailable(product.isAvailable())
                     .isDeliveryVisible(product.isDeliveryVisible())
+                    .hiddenChannels(hiddenChannelNames(product))
                     .imageUrl(includeImages ? product.getImageUrl() : null)
                     .categoryId(product.getCategory() != null ? product.getCategory().getId() : null)
                     .categoryName(product.getCategory() != null ? product.getCategory().getName() : null)
+                    .categoryActive(product.getCategory() != null ? product.getCategory().isActive() : null)
                     .uomId(product.getUom() != null ? product.getUom().getId() : null)
                     .uomName(product.getUom() != null ? product.getUom().getName() : null)
                     .uomPrecision(product.getUom() != null ? product.getUom().getUomPrecision() : 0)
                     .productCode(product.getProductCode())
                     .barcode(product.getBarcode())
                     .taxRate(product.getTaxRate())
+                    .purchaseTaxRate(product.getPurchaseTaxRate())
                     .taxCode(product.getTaxCode())
                     .isActive(product.isActive())
                     .isPackagedGood(product.isPackagedGood())
@@ -609,6 +616,7 @@ public class ProductService {
                                                 .id(upsell.getUpsellProduct().getId())
                                                 .name(upsell.getUpsellProduct().getName())
                                                 .price(upsell.getUpsellProduct().getPrice())
+                                                .hiddenChannels(hiddenChannelNames(upsell.getUpsellProduct()))
                                                 .build())
                                 .build())
                         .collect(Collectors.toList());
@@ -641,6 +649,7 @@ public class ProductService {
                 .price(product.getPrice())
                 .isAvailable(product.isAvailable())
                 .isDeliveryVisible(product.isDeliveryVisible())
+                .hiddenChannels(hiddenChannelNames(product))
                 .imageUrl(product.getImageUrl())
                 .productType(product.getProductType())
                 .isVariant(product.isVariant())
@@ -649,6 +658,7 @@ public class ProductService {
                 .isVariablePrice(product.isVariablePrice())
                 .productCode(product.getProductCode())
                 .taxRate(product.getTaxRate())
+                .purchaseTaxRate(product.getPurchaseTaxRate())
                 .taxCode(product.getTaxCode())
                 .mrp(product.getMrp())
                 .costPrice(product.getCostPrice())
@@ -753,11 +763,29 @@ public class ProductService {
         product.setOrgId(effectiveOrgId);
 
         setProductRelationships(product, clientId, effectiveOrgId);
+        applyHiddenChannels(product, product);
 
         Product saved = productRepository.save(product);
         saved.setIsClientWise(saved.getOrgId() == null);
+        // Responses report the stored channels, not the raw request list.
+        saved.setRequestedHiddenChannels(hiddenChannelNames(saved));
         invalidatePosProducts(saved.getClientId(), saved.getOrgId());
         return saved;
+    }
+
+    /**
+     * Resolves hidden channels from the request (new field wins, else legacy isDeliveryVisible) onto
+     * {@code target} and keeps the legacy is_delivery_visible column in sync.
+     */
+    private static List<String> hiddenChannelNames(Product product) {
+        return product.getHiddenChannelSet().stream().map(Enum::name).collect(Collectors.toList());
+    }
+
+    private static void applyHiddenChannels(Product target, Product request) {
+        Set<ProductChannel> hidden = ProductChannelPolicy.resolve(target.getHiddenChannelSet(),
+                request.getRequestedHiddenChannels(), request.isDeliveryVisible());
+        target.setHiddenChannelSet(hidden);
+        target.setDeliveryVisible(!hidden.contains(ProductChannel.DELIVERY));
     }
 
     private void setProductRelationships(Product product, UUID clientId, UUID orgId) {
@@ -1002,6 +1030,7 @@ public class ProductService {
             validateProductIntegrityOptimized(product, clientId, effectiveOrgId != null ? effectiveOrgId : orgId, validCategoryIds, validUomIds);
 
             setProductRelationships(product, clientId, effectiveOrgId);
+            applyHiddenChannels(product, product);
             toCreate.add(product);
             result.add(product);
         }
@@ -1112,7 +1141,10 @@ public class ProductService {
         existing.setAvailable(product.isAvailable());
         existing.setImageUrl(product.getImageUrl());
         existing.setActive(product.isActive());
-        existing.setDeliveryVisible(product.isDeliveryVisible());
+        // Ingredients are never orderable, so their stored channels are left untouched.
+        if (!product.isIngredient()) {
+            applyHiddenChannels(existing, product);
+        }
 
         // ERP Fields
         existing.setProductType(normalizeProductType(product));
@@ -1130,6 +1162,7 @@ public class ProductService {
         existing.setProductCode(newCode);
 
         existing.setTaxRate(product.getTaxRate());
+        existing.setPurchaseTaxRate(product.getPurchaseTaxRate());
         existing.setTaxCode(product.getTaxCode());
         existing.setMrp(product.getMrp());
         existing.setCostPrice(product.getCostPrice());
@@ -1239,11 +1272,38 @@ public class ProductService {
         } else {
             // Build lookup map with composite key: ingredientId + "|" + variantOptionId (or "base")
             java.util.Map<String, ProductRecipe> existingByCompositeKey = new java.util.HashMap<>();
+            java.util.Set<String> previouslyActiveKeys = new java.util.HashSet<>();
             for (ProductRecipe er : existing.getRecipeLines()) {
                 if (er.getIngredient() != null && er.getIngredient().getId() != null) {
                     String voKey = er.getVariantOption() != null && er.getVariantOption().getId() != null
                             ? er.getVariantOption().getId().toString() : "base";
-                    existingByCompositeKey.put(er.getIngredient().getId() + "|" + voKey, er);
+                    String key = er.getIngredient().getId() + "|" + voKey;
+                    existingByCompositeKey.put(key, er);
+                    if (er.isActive()) {
+                        previouslyActiveKeys.add(key);
+                    }
+                }
+            }
+            // A product with active recipe lines is sold by deducting its ingredients only, so any
+            // own stock it already holds (e.g. from a purchase) would never be consumed again.
+            // Block newly adding/activating ingredients until that stock is adjusted to zero.
+            if (existing.getId() != null) {
+                for (ProductRecipe recipe : product.getRecipeLines()) {
+                    if (recipe.getIngredient() == null || recipe.getIngredient().getId() == null || !recipe.isActive()) {
+                        continue;
+                    }
+                    String voKey = recipe.getVariantOption() != null && recipe.getVariantOption().getId() != null
+                            ? recipe.getVariantOption().getId().toString() : "base";
+                    if (!previouslyActiveKeys.contains(recipe.getIngredient().getId() + "|" + voKey)) {
+                        if (stockSnapshotRepository.existsByProductIdAndCurrentQuantityGreaterThan(
+                                existing.getId(), java.math.BigDecimal.ZERO)) {
+                            throw new BusinessException("Cannot add ingredients to '" + existing.getName()
+                                    + "' because it has stock on hand. Once ingredients are added, sales deduct"
+                                    + " only the ingredients, so this stock would never be used. Adjust the"
+                                    + " product's stock to zero first, then add ingredients.");
+                        }
+                        break;
+                    }
                 }
             }
 
@@ -1323,6 +1383,8 @@ public class ProductService {
 
         Product saved = productRepository.save(existing);
         saved.setIsClientWise(saved.getOrgId() == null);
+        // Responses report the stored channels, not the raw request list.
+        saved.setRequestedHiddenChannels(hiddenChannelNames(saved));
         invalidatePosProducts(saved.getClientId(), saved.getOrgId());
         return saved;
     }

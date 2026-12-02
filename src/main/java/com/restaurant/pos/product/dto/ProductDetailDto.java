@@ -32,6 +32,7 @@ public class ProductDetailDto {
 
     @JsonProperty("isDeliveryVisible")
     private boolean isDeliveryVisible;
+    private java.util.List<String> hiddenChannels;
 
     private String imageUrl;
     private String productType;
@@ -50,6 +51,7 @@ public class ProductDetailDto {
 
     private String productCode;
     private BigDecimal taxRate;
+    private BigDecimal purchaseTaxRate;
     private String taxCode;
     private BigDecimal mrp;
     private BigDecimal costPrice;
@@ -160,5 +162,7 @@ public class ProductDetailDto {
         private UUID id;
         private String name;
         private BigDecimal price;
+        /** Channels the upsell child is hidden from, enum names in enum order; empty = sold everywhere. */
+        private java.util.List<String> hiddenChannels;
     }
 }

@@ -269,7 +269,8 @@ public interface PosSaleProjectionRepository extends JpaRepository<Order, UUID> 
             (CAST((SELECT COUNT(*) FROM product_upsells pu WHERE pu.parent_product_id = p.id AND pu.is_active = true) AS integer)) AS upsellCount,
             u.name              AS uomName,
             u.short_name        AS uomShortName,
-            COALESCE(u.uom_precision, 0) AS uomPrecision
+            COALESCE(u.uom_precision, 0) AS uomPrecision,
+            p.hidden_channels   AS hiddenChannels
         FROM products p
         LEFT JOIN categories c ON c.id = p.category_id
         LEFT JOIN uoms u ON u.id = p.uom_id
@@ -278,6 +279,7 @@ public interface PosSaleProjectionRepository extends JpaRepository<Order, UUID> 
           AND p.is_active = true
           AND (p.category_id IS NULL OR c.id IS NULL OR c.is_active = true)
           AND (p.is_ingredient IS FALSE OR p.is_ingredient IS NULL)
+          AND (p.hidden_channels IS NULL OR p.hidden_channels = '' OR (',' || p.hidden_channels || ',') NOT LIKE '%,' || CAST(:channel AS text) || ',%')
           AND (CAST(:categoryId AS uuid) IS NULL OR p.category_id = CAST(:categoryId AS uuid))
           AND (
               :search IS NULL
@@ -300,7 +302,8 @@ public interface PosSaleProjectionRepository extends JpaRepository<Order, UUID> 
             @Param("search") String search,
             @Param("cursorName") String cursorName,
             @Param("cursorId") UUID cursorId,
-            @Param("limit") int limit);
+            @Param("limit") int limit,
+            @Param("channel") String channel);
 
     /**
      * Fast, lightweight customer search projection directly bounded by DB limit.

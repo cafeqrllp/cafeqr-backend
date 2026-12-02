@@ -24,6 +24,8 @@ public class RecordPaymentCommand {
     private Instant paymentDate;
     private String partnerType;
     private String idempotencyKey;
+    /** Set when this payment replaces an edited (voided) one. */
+    private UUID revisedFromPaymentId;
     private List<AllocationEntry> allocations;
 
     @Data

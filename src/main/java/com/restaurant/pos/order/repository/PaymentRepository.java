@@ -17,6 +17,7 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID>, JpaSpec
     List<com.restaurant.pos.order.domain.Payment> findByOrderId(UUID orderId);
     List<com.restaurant.pos.order.domain.Payment> findByOrderIdIn(java.util.Collection<UUID> orderIds);
     List<Payment> findByExpenseId(UUID expenseId);
+    List<Payment> findByClientIdAndRevisedFromPaymentId(UUID clientId, UUID revisedFromPaymentId);
     default List<Payment> findByClientIdAndOrgIdAndPaymentDateBetweenOrderByPaymentDateAsc(UUID clientId, UUID orgId, LocalDateTime from, LocalDateTime to) {
         return findAll((root, query, cb) -> {
             var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();

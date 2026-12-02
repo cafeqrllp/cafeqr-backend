@@ -32,4 +32,7 @@ public interface StockSnapshotRepository extends JpaRepository<StockSnapshot, UU
 
     @Query("SELECT s FROM StockSnapshot s WHERE s.clientId = :clientId AND (:orgId IS NULL OR s.orgId = :orgId OR s.orgId IS NULL)")
     List<StockSnapshot> findByClientIdAndOrgIdOrGlobal(@Param("clientId") UUID clientId, @Param("orgId") UUID orgId);
+
+    /** True when the product holds positive on-hand stock in any warehouse (any variant). */
+    boolean existsByProductIdAndCurrentQuantityGreaterThan(UUID productId, java.math.BigDecimal quantity);
 }

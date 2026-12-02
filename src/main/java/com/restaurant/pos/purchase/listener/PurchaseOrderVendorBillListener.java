@@ -106,63 +106,9 @@ public class PurchaseOrderVendorBillListener {
             Invoice savedBill = invoiceRepository.save(vendorBill);
             log.info("EventListener: Generated/Updated Vendor Bill | billNo={} | orderId={}", billNo, purchaseOrder.getId());
 
-            // If the purchase order is paid (not credit), record/update the OUTBOUND Payment transaction
+            // If the purchase order is paid (not credit), record/update the OUTBOUND Payment transaction(s)
             if (isPaid && !isCredit && grandTotal.compareTo(BigDecimal.ZERO) > 0) {
-                String paymentNo;
-                Payment payment;
-                var existingPayments = paymentRepository.findByOrderId(purchaseOrder.getId());
-                if (existingPayments != null && !existingPayments.isEmpty()) {
-                    payment = existingPayments.get(0);
-                    paymentNo = payment.getReferenceNo();
-                } else {
-                    paymentNo = documentSequenceService.generateNextSequence(DocumentType.OUTBOUND_PAYMENT, purchaseOrder.getOrgId());
-                    payment = new Payment();
-                    payment.setPaymentType(PaymentType.OUTBOUND);
-                    payment.setOrderId(purchaseOrder.getId());
-                    payment.setReferenceNo(paymentNo);
-                    payment.setClientId(purchaseOrder.getClientId());
-                    payment.setOrgId(purchaseOrder.getOrgId());
-                }
-
-                payment.setInvoiceId(savedBill.getId());
-                payment.setCreditCustomerId(purchaseOrder.getVendorId());
-                payment.setPaymentDate(LocalDateTime.now(java.time.ZoneOffset.UTC));
-                payment.setPaymentMethod(purchaseOrder.getPaymentMethod() != null ? purchaseOrder.getPaymentMethod().toUpperCase() : "CASH");
-                payment.setAmountPaid(grandTotal);
-                payment.setChangeGiven(BigDecimal.ZERO);
-                payment.setDescription("Purchase Payment for PO " + purchaseOrder.getOrderNo());
-                payment.setDocStatus("COMPLETED");
-                payment.setIsactive("Y");
-
-                Payment savedPayment = paymentRepository.save(payment);
-                log.info("EventListener: Recorded/Updated OUTBOUND Payment | paymentNo={} | method={} | amount={}",
-                        paymentNo, payment.getPaymentMethod(), grandTotal);
-
-                // If MIXED, record payment splits
-                if ("MIXED".equalsIgnoreCase(payment.getPaymentMethod()) && purchaseOrder.getPaymentSplits() != null && !purchaseOrder.getPaymentSplits().isEmpty()) {
-                    var existingSplits = paymentSplitRepository.findByPaymentIdOrderByCreatedAtAsc(savedPayment.getId());
-                    if (existingSplits != null && !existingSplits.isEmpty()) {
-                        paymentSplitRepository.deleteAll(existingSplits);
-                    }
-                    List<com.restaurant.pos.order.domain.PaymentSplit> splits = new ArrayList<>();
-                    for (var sp : purchaseOrder.getPaymentSplits()) {
-                        if (sp != null && sp.getAmount() != null && sp.getAmount().compareTo(BigDecimal.ZERO) > 0) {
-                            var split = com.restaurant.pos.order.domain.PaymentSplit.builder()
-                                    .paymentId(savedPayment.getId())
-                                    .paymentMethod(sp.getPaymentMethod() != null ? sp.getPaymentMethod().toUpperCase() : "CASH")
-                                    .amount(sp.getAmount())
-                                    .referenceNo(paymentNo)
-                                    .build();
-                            split.setClientId(purchaseOrder.getClientId());
-                            split.setOrgId(purchaseOrder.getOrgId());
-                            splits.add(split);
-                        }
-                    }
-                    if (!splits.isEmpty()) {
-                        paymentSplitRepository.saveAll(splits);
-                        log.info("EventListener: Recorded {} Payment Splits for PO {}", splits.size(), purchaseOrder.getOrderNo());
-                    }
-                }
+                syncOutboundPayments(purchaseOrder, savedBill, grandTotal);
             } else {
                 // If paymentMethod is CREDIT or status changed to UNPAID, void any prior outbound payment
                 var existingPayments = paymentRepository.findByOrderId(purchaseOrder.getId());
@@ -181,6 +127,75 @@ public class PurchaseOrderVendorBillListener {
             }
             throw new BusinessException("Could not generate vendor bill for PO " + purchaseOrder.getOrderNo()
                     + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Records one OUTBOUND payment per payment method, the same way a Sales order does.
+     * A MIXED purchase with splits becomes one payment per split (e.g. one CASH and one ONLINE);
+     * anything else is a single payment for the full total. Existing payments of the order are
+     * reused in order, and any that are no longer needed are voided.
+     */
+    private void syncOutboundPayments(Order purchaseOrder, Invoice savedBill, BigDecimal grandTotal) {
+        String orderMethod = purchaseOrder.getPaymentMethod() != null
+                ? purchaseOrder.getPaymentMethod().trim().toUpperCase() : "CASH";
+
+        List<String> methods = new ArrayList<>();
+        List<BigDecimal> amounts = new ArrayList<>();
+        if ("MIXED".equals(orderMethod) && purchaseOrder.getPaymentSplits() != null) {
+            for (var sp : purchaseOrder.getPaymentSplits()) {
+                if (sp != null && sp.getAmount() != null && sp.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    methods.add(sp.getPaymentMethod() != null && !sp.getPaymentMethod().isBlank()
+                            ? sp.getPaymentMethod().trim().toUpperCase() : "CASH");
+                    amounts.add(sp.getAmount());
+                }
+            }
+        }
+        if (methods.isEmpty()) {
+            methods.add(orderMethod);
+            amounts.add(grandTotal);
+        }
+
+        List<Payment> existing = new ArrayList<>(paymentRepository.findByOrderId(purchaseOrder.getId()));
+        for (int i = 0; i < methods.size(); i++) {
+            Payment payment;
+            if (i < existing.size()) {
+                payment = existing.get(i);
+                // splits are no longer stored under a payment; clear any left from the old single-payment layout
+                var oldSplits = paymentSplitRepository.findByPaymentIdOrderByCreatedAtAsc(payment.getId());
+                if (oldSplits != null && !oldSplits.isEmpty()) {
+                    paymentSplitRepository.deleteAll(oldSplits);
+                }
+            } else {
+                payment = new Payment();
+                payment.setPaymentType(PaymentType.OUTBOUND);
+                payment.setOrderId(purchaseOrder.getId());
+                payment.setReferenceNo(documentSequenceService.generateNextSequence(
+                        DocumentType.OUTBOUND_PAYMENT, purchaseOrder.getOrgId()));
+                payment.setClientId(purchaseOrder.getClientId());
+                payment.setOrgId(purchaseOrder.getOrgId());
+            }
+
+            payment.setInvoiceId(savedBill.getId());
+            payment.setCreditCustomerId(purchaseOrder.getVendorId());
+            payment.setPaymentDate(LocalDateTime.now(java.time.ZoneOffset.UTC));
+            payment.setPaymentMethod(methods.get(i));
+            payment.setAmountPaid(amounts.get(i));
+            payment.setChangeGiven(BigDecimal.ZERO);
+            payment.setDescription("Purchase Payment for PO " + purchaseOrder.getOrderNo());
+            payment.setDocStatus("COMPLETED");
+            payment.setIsactive("Y");
+
+            Payment saved = paymentRepository.save(payment);
+            log.info("EventListener: Recorded/Updated OUTBOUND Payment | paymentNo={} | method={} | amount={}",
+                    saved.getReferenceNo(), saved.getPaymentMethod(), saved.getAmountPaid());
+        }
+
+        for (int i = methods.size(); i < existing.size(); i++) {
+            Payment extra = existing.get(i);
+            extra.setDocStatus("VOID");
+            extra.setIsactive("N");
+            paymentRepository.save(extra);
         }
     }
 }

@@ -232,6 +232,7 @@ public class CreditCommandService {
                 .referenceNo(referenceNo)
                 .sourceOperationId(idempotencyKey)
                 .description(description)
+                .revisedFromPaymentId(command.getRevisedFromPaymentId())
                 .build();
         payment.setClientId(clientId);
         payment.setOrgId(orgId);
@@ -240,6 +241,98 @@ public class CreditCommandService {
         allocatePayment(customer, savedPayment, command);
         accountingPostingService.postPayment(null, savedPayment);
         return toDtoWithBalance(customer);
+    }
+
+    // ── Edit Payment (void original + create replacement) ────────────────────
+
+    /**
+     * Edits a settlement payment by voiding the original (allocations rolled back onto the invoices,
+     * accounting journal reversed) and recording a replacement payment from the supplied command, all in
+     * one transaction. The command's invoiceId/allocations drive the re-allocation of the new payment;
+     * when invoiceId is absent the original payment's invoice link is kept.
+     */
+    @Transactional
+    public CreditBPartnerDto editPayment(UUID paymentId, RecordPaymentCommand command) {
+        creditGuard.ensureCreditEnabled();
+        UUID clientId = creditGuard.requireClient();
+        boolean vendor = creditGuard.isVendor(command.getPartnerType());
+
+        // Lock the partner first so concurrent edits/settlements serialize.
+        if (vendor) {
+            creditGuard.getVendorForUpdate(command.getCreditCustomerId(), clientId);
+        } else {
+            creditGuard.getCreditCustomerForUpdate(command.getCreditCustomerId(), clientId);
+        }
+
+        Payment original = paymentRepository.findById(paymentId)
+                .filter(p -> Objects.equals(p.getClientId(), clientId))
+                .filter(p -> Objects.equals(p.getCreditCustomerId(), command.getCreditCustomerId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
+        if (creditGuard.isVoid(original.getDocStatus()) || "N".equalsIgnoreCase(original.getIsactive())) {
+            throw new BusinessException("This payment has already been voided");
+        }
+        PaymentType expectedType = vendor ? PaymentType.OUTBOUND : PaymentType.INBOUND;
+        if (original.getPaymentType() != expectedType) {
+            throw new BusinessException("Payment does not belong to this settlement ledger");
+        }
+
+        // 1. Roll the original allocations back onto their invoices.
+        for (PaymentAllocation allocation : paymentAllocationRepository.findByPaymentIdAndClientId(original.getId(), clientId)) {
+            if (!"N".equalsIgnoreCase(allocation.getIsactive()) && allocation.getInvoiceId() != null) {
+                rollbackInvoicePayment(allocation.getInvoiceId(), clientId, allocation.getAllocatedAmount());
+            }
+            allocation.setStatus("VOID");
+            allocation.setIsactive("N");
+            paymentAllocationRepository.save(allocation);
+        }
+
+        // 2. Reverse the accounting entry and void the original payment.
+        accountingPostingService.reversePayment(original, "Payment edited");
+        String originalRef = original.getReferenceNo();
+        original.setReferenceNo(originalRef + "_VOID_" + System.currentTimeMillis());
+        original.setSourceOperationId(null);
+        original.setDocStatus("VOID");
+        original.setIsactive("N");
+        paymentRepository.saveAndFlush(original);
+
+        // 3. Record the replacement through the normal path (new reference no, allocation, posting).
+        if (command.getInvoiceId() == null) {
+            command.setInvoiceId(original.getInvoiceId());
+        }
+        if (command.getOrgId() == null) {
+            command.setOrgId(original.getOrgId());
+        }
+        command.setIdempotencyKey("edit_" + original.getId() + "_" + UUID.randomUUID());
+        command.setRevisedFromPaymentId(original.getId());
+        auditLogService.logAction("EDIT_CREDIT_PAYMENT", "Payment", original.getId().toString());
+        return recordPayment(command);
+    }
+
+    private void rollbackInvoicePayment(UUID invoiceId, UUID clientId, BigDecimal amount) {
+        Invoice invoice = invoiceRepository.findByIdAndClientId(invoiceId, clientId).orElse(null);
+        if (invoice == null) {
+            return;
+        }
+        int dp = currencyScale.decimalPlaces(invoice.getClientId(), invoice.getOrgId());
+        BigDecimal total = creditGuard.money(invoice.getTotalAmount(), dp);
+        BigDecimal due = creditGuard.money(invoice.getAmountDue(), dp).add(creditGuard.money(amount, dp));
+        if (due.compareTo(total) >= 0) {
+            due = total;
+            invoice.setStatus("UNPAID");
+        } else {
+            invoice.setStatus("PARTIAL");
+        }
+        invoice.setAmountDue(due);
+        invoice.setIsPaid(false);
+        invoiceRepository.save(invoice);
+
+        if (invoice.getOrderId() != null) {
+            BigDecimal finalDue = due;
+            orderRepository.findById(invoice.getOrderId()).ifPresent(order -> {
+                order.setPaymentStatus(finalDue.compareTo(total) >= 0 ? "PENDING" : "PARTIAL");
+                orderRepository.save(order);
+            });
+        }
     }
 
     /**
@@ -301,6 +394,7 @@ public class CreditCommandService {
                 .description(description)
                 .docStatus("COMPLETED")
                 .isactive("Y")
+                .revisedFromPaymentId(command.getRevisedFromPaymentId())
                 .build();
         payment.setClientId(clientId);
         payment.setOrgId(orgId);

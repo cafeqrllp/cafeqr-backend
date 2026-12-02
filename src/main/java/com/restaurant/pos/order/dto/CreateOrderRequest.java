@@ -48,6 +48,9 @@ public class CreateOrderRequest {
     @Schema(description = "Sync origin tag (CLOUD_ONLINE, OFFLINE_QUEUE, MAIN_OFFLINE)")
     private String syncOrigin;
 
+    @Schema(description = "Order source tag sent by the POS (ONLINE, OFFLINE). OFFLINE marks a queued offline replay; only used to skip channel-availability checks, not persisted.")
+    private String orderSource;
+
     @Schema(description = "Target dining table UUID")
     private UUID tableId;
 

@@ -23,6 +23,7 @@ import com.restaurant.pos.order.dto.PaymentSplitResponseDto;
 import com.restaurant.pos.order.dto.OrderPaymentDto;
 import com.restaurant.pos.order.service.OrderService;
 import com.restaurant.pos.order.service.OrderRequestFingerprintService;
+import com.restaurant.pos.order.service.ChannelAvailabilityGuard;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -60,6 +61,7 @@ public class OrderController {
     private final OrderDtoMapper orderDtoMapper;
     private final IdempotencyGuard idempotencyGuard;
     private final OrderRequestFingerprintService fingerprintService;
+    private final ChannelAvailabilityGuard channelAvailabilityGuard;
 
     /**
      * Order statuses that represent financial or terminal states.
@@ -306,6 +308,9 @@ public class OrderController {
         mappedEntity.setRequestFingerprint(fingerprint);
         mappedEntity.setSourceLocalRef(sourceLocalRef);
 
+        // Sale orders only; channel derived from fulfillmentType; offline replays skipped.
+        channelAvailabilityGuard.assertNewOrderAllowed(mappedEntity, request.getOrderSource());
+
         com.restaurant.pos.order.dto.IdempotentCreateResult result = orderService.createOrderIdempotently(mappedEntity);
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         Order savedOrder = result.order();
@@ -330,6 +335,10 @@ public class OrderController {
         log.info("Updating order | id={} | status={} | paymentStatus={}", id, request.getOrderStatus(),
                 request.getPaymentStatus());
         Order updates = orderDtoMapper.toEntity(request);
+        if (updates != null && updates.getLines() != null && !updates.getLines().isEmpty()) {
+            // Only lines not already on the order are checked; existing lines are never blocked.
+            channelAvailabilityGuard.assertUpdateAllowed(orderService.getOrder(id), updates);
+        }
         Order savedEntity = orderService.updateOrder(id, updates);
         return ResponseEntity.ok(ApiResponse.success(orderDtoMapper.toResponseDto(savedEntity)));
     }

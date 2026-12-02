@@ -168,6 +168,46 @@ class SyncServiceTest {
         assertThat(depResult.getMessage()).contains("parent operation op1 failed");
     }
 
+    /**
+     * Offline replays must never be rejected by channel availability: the sale already happened.
+     * SyncService has no ChannelAvailabilityGuard dependency (its constructor pins that), so a
+     * dine-in order holding a product later hidden on TABLE goes straight to createOrderIdempotently.
+     */
+    @Test
+    void offlineOrderReplayWithLaterHiddenProductStillSyncs() {
+        UUID productId = UUID.randomUUID();
+        when(orderService.findBySourceOperationId("op-order")).thenReturn(java.util.Optional.empty());
+        when(orderService.createOrderIdempotently(any())).thenAnswer(inv ->
+                new com.restaurant.pos.order.dto.IdempotentCreateResult(inv.getArgument(0), true));
+
+        SyncPushRequest request = SyncPushRequest.builder()
+                .schemaVersion(1)
+                .operations(List.of(
+                        SyncOperationRequest.builder()
+                                .id("op-order")
+                                .method("POST")
+                                .path("/api/v1/orders")
+                                .payload(Map.of(
+                                        "orderType", "SALE",
+                                        "fulfillmentType", "DINE_IN",
+                                        "tableNumber", "T1",
+                                        "lines", List.of(Map.of(
+                                                "productId", productId.toString(),
+                                                "productName", "Hidden Soup",
+                                                "quantity", 1))))
+                                .build()
+                ))
+                .build();
+
+        SyncPushResponse response = syncService.push(request);
+
+        assertThat(response.getResults()).hasSize(1);
+        assertThat(response.getResults().get(0).isSuccess()).isTrue();
+        verify(orderService).createOrderIdempotently(argThat(o ->
+                o.getLines() != null && o.getLines().size() == 1
+                        && productId.equals(o.getLines().get(0).getProductId())));
+    }
+
     @Test
     void testBootstrapAndChangesGenerateAndDecodeSyncToken() {
         SyncBootstrapResponse bootstrapResp = syncService.bootstrap();

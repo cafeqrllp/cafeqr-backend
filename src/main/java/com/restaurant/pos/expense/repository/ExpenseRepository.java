@@ -66,5 +66,7 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID>, JpaSpec
               AND e.expenseNo = :expenseNo
             """)
     List<Expense> findByClientIdAndOrgIdAndExpenseNo(@Param("clientId") UUID clientId, @Param("orgId") UUID orgId, @Param("expenseNo") String expenseNo);
+
+    List<Expense> findByOriginalExpenseId(UUID originalExpenseId);
 }
 

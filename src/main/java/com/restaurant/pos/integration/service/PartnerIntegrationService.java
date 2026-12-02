@@ -16,6 +16,7 @@ import com.restaurant.pos.order.repository.OrderRepository;
 import com.restaurant.pos.print.domain.PrintJobKind;
 import com.restaurant.pos.print.service.PrintJobService;
 import com.restaurant.pos.product.domain.Product;
+import com.restaurant.pos.product.domain.ProductChannel;
 import com.restaurant.pos.product.repository.ProductRepository;
 import com.restaurant.pos.sequence.domain.DocumentType;
 import com.restaurant.pos.sequence.service.DocumentSequenceService;
@@ -131,6 +132,15 @@ public class PartnerIntegrationService {
                         productId = UUID.fromString(itemDto.getExternalItemId());
                     } catch (Exception ignored) {}
                 }
+                // Partner orders are DELIVERY-channel orders: reject products the owner hid from DELIVERY.
+                // Ids that do not resolve to one of this store's products keep the previous lenient behaviour.
+                if (productId != null) {
+                    final UUID lookupId = productId;
+                    productRepository.findById(lookupId)
+                            .filter(p -> store.getClientId() != null && store.getClientId().equals(p.getClientId()))
+                            .filter(p -> !p.isVisibleOn(ProductChannel.DELIVERY))
+                            .ifPresent(p -> { throw new BusinessException("Invalid or unavailable item: " + lookupId); });
+                }
 
                 String displayName = (itemDto.getVariantName() != null && !itemDto.getVariantName().isBlank())
                         ? itemDto.getItemName() + " (" + itemDto.getVariantName() + ")"
@@ -216,7 +226,7 @@ public class PartnerIntegrationService {
                     .itemName(product.getName())
                     .description(product.getDescription())
                     .price(product.getPrice() != null ? product.getPrice() : BigDecimal.ZERO)
-                    .isAvailable(product.isActive())
+                    .isAvailable(product.isActive() && product.isVisibleOn(ProductChannel.DELIVERY))
                     .taxRatePercent(product.getTaxRate() != null ? product.getTaxRate() : BigDecimal.ZERO)
                     .variants(new ArrayList<>())
                     .build();

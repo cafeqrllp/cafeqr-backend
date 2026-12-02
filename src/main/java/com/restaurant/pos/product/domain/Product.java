@@ -5,6 +5,7 @@ import com.restaurant.pos.purchasing.domain.PricelistProduct;
 import jakarta.persistence.*;
 import org.hibernate.annotations.BatchSize;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -15,6 +16,7 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Data
@@ -47,6 +49,31 @@ public class Product extends AuditableEntity {
     @JsonProperty("isDeliveryVisible")
     @Column(name = "is_delivery_visible")
     private boolean isDeliveryVisible = true;
+
+    @JsonIgnore
+    @Column(name = "hidden_channels", columnDefinition = "TEXT")
+    private String hiddenChannels;
+
+    /** Raw request value for hiddenChannels (null = field absent from request). */
+    @Transient
+    @JsonProperty("hiddenChannels")
+    private List<String> requestedHiddenChannels;
+
+    @JsonIgnore
+    public Set<ProductChannel> getHiddenChannelSet() {
+        return ProductChannel.parseList(hiddenChannels);
+    }
+
+    public void setHiddenChannelSet(Set<ProductChannel> channels) {
+        this.hiddenChannels = ProductChannel.toCsv(channels);
+    }
+
+    public boolean isVisibleOn(ProductChannel channel) {
+        if (isIngredient || (productType != null && "INGREDIENT".equalsIgnoreCase(productType.trim()))) {
+            return false;
+        }
+        return !channel.isFilterable() || !getHiddenChannelSet().contains(channel);
+    }
 
     @Column(columnDefinition = "TEXT")
     private String imageUrl;
@@ -89,7 +116,9 @@ public class Product extends AuditableEntity {
     private String productCode;
     
     // Global ERP Financials & Inventory
+    /** Sales tax rate. Purchases use {@link #purchaseTaxRate}; the two are independent. */
     private BigDecimal taxRate;
+    private BigDecimal purchaseTaxRate;
     private String taxCode;
     private BigDecimal mrp;
     private BigDecimal costPrice;
