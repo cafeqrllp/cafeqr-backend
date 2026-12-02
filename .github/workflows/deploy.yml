@@ -74,34 +74,43 @@ jobs:
           command_timeout: 15m
           script: |
             set -euo pipefail
-            
-            APP_DIR="/home/ubuntu/cafeqr-production/cafeqr-backend"
-            COMPOSE_FILE="docker-compose.prod.yml"
-            
-            # If the .env file is actually in the parent directory, use the parent directory's docker-compose.yml
-            if [ ! -f "$APP_DIR/.env" ] && [ -f "/home/ubuntu/cafeqr-production/.env" ]; then
-              echo "Found .env in parent directory. Switching to parent directory deployment."
-              APP_DIR="/home/ubuntu/cafeqr-production"
+
+            PROJECT_NAME="cafeqr-production"
+            ROOT_DIR="/home/ubuntu/cafeqr-production"
+
+            # Canonical Oracle layout keeps .env and docker-compose.yml in the parent directory.
+            # Check the canonical root first so an accidental .env inside cafeqr-backend/ cannot hijack the project.
+            if [ -f "$ROOT_DIR/.env" ] && [ -f "$ROOT_DIR/docker-compose.yml" ]; then
+              APP_DIR="$ROOT_DIR"
               COMPOSE_FILE="docker-compose.yml"
+            elif [ -f "$ROOT_DIR/cafeqr-backend/.env" ] && [ -f "$ROOT_DIR/cafeqr-backend/docker-compose.prod.yml" ]; then
+              APP_DIR="$ROOT_DIR/cafeqr-backend"
+              COMPOSE_FILE="docker-compose.prod.yml"
+            else
+              echo "Error: Could not locate valid .env + compose file under $ROOT_DIR"
+              exit 1
             fi
-            
-            echo "Navigating to app directory: $APP_DIR"
+
+            echo "Navigating to app directory: $APP_DIR (project: $PROJECT_NAME, compose: $COMPOSE_FILE)"
             cd "$APP_DIR"
-            
+
             # Log in to GHCR on the Oracle server to pull the package
             echo "${{ secrets.GITHUB_TOKEN }}" | sudo docker login ghcr.io -u ${{ github.actor }} --password-stdin
-            
-            # Pull the new backend image using Docker Compose V2 if available, to avoid V1 'ContainerConfig' bug
+
             if sudo docker compose version &> /dev/null; then
-              sudo docker compose -f "$COMPOSE_FILE" pull backend
-              sudo docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate backend
+              COMPOSE_CMD=(sudo docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE")
             elif command -v docker-compose &> /dev/null; then
-              sudo docker-compose -f "$COMPOSE_FILE" pull backend
-              sudo docker-compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate backend
+              COMPOSE_CMD=(sudo docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE")
             else
               echo "Error: Neither docker compose nor docker-compose found."
               exit 1
             fi
-            
+
+            # Validate Compose & .env before stopping/recreating the live backend
+            "${COMPOSE_CMD[@]}" config -q
+            "${COMPOSE_CMD[@]}" pull backend
+            "${COMPOSE_CMD[@]}" up -d --no-deps --force-recreate backend
+            "${COMPOSE_CMD[@]}" ps backend
+
             # Clean up old unused images to save disk space
             sudo docker image prune -f

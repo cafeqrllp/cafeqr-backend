@@ -138,3 +138,15 @@ cloudflare:
     bucket-name: ${CLOUDFLARE_R2_BUCKET_NAME:}
     public-url: ${CLOUDFLARE_R2_PUBLIC_URL:}
 
+integrations:
+  google-sheets:
+    enabled: ${GOOGLE_SHEETS_WEBHOOK_ENABLED:true}
+    webhook-url: ${GOOGLE_SHEETS_WEBHOOK_URL:}
+    webhook-secret: ${GOOGLE_SHEETS_WEBHOOK_SECRET:}
+    sheet-name: ${GOOGLE_SHEETS_TAB_NAME:Leads}
+  telegram:
+    enabled: ${TELEGRAM_LEAD_ALERTS_ENABLED:true}
+    bot-token: ${TELEGRAM_BOT_TOKEN:}
+    chat-id: ${TELEGRAM_CHAT_ID:}
+    api-base-url: ${TELEGRAM_API_BASE_URL:https://api.telegram.org}
+
