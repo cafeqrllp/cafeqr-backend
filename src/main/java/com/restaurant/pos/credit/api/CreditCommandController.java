@@ -150,5 +150,37 @@ public class CreditCommandController {
 
         return ResponseEntity.ok(ApiResponse.success(result));
     }
+
+    @PutMapping({"/customers/{id}/payments/{paymentId}", "/partners/{id}/payments/{paymentId}"})
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MANAGER')")
+    @Operation(summary = "Edit credit payment",
+            description = "Voids the original payment (rolling back its allocations and reversing its journal) and records a replacement payment with the supplied details.")
+    public ResponseEntity<ApiResponse<CreditBPartnerDto>> editPayment(
+            @PathVariable UUID id,
+            @PathVariable UUID paymentId,
+            @Valid @RequestBody CreditPaymentRequest request) {
+        UUID writeOrgId = branchContext.requireWriteOrgId(request.getOrgId());
+        log.info("Editing credit payment | partnerId={} | paymentId={}", id, paymentId);
+        RecordPaymentCommand command = RecordPaymentCommand.builder()
+                .creditCustomerId(id)
+                .orgId(writeOrgId)
+                .amount(request.getAmount())
+                .paymentMethod(request.getPaymentMethod())
+                .description(request.getDescription())
+                .allocationMode(request.getAllocationMode())
+                .invoiceId(request.getInvoiceId())
+                .paymentDate(request.getPaymentDate())
+                .partnerType(request.getPartnerType())
+                .allocations(request.getAllocations() != null
+                        ? request.getAllocations().stream()
+                                .map(a -> RecordPaymentCommand.AllocationEntry.builder()
+                                        .invoiceId(a.getInvoiceId())
+                                        .amount(a.getAmount())
+                                        .build())
+                                .collect(Collectors.toList())
+                        : null)
+                .build();
+        return ResponseEntity.ok(ApiResponse.success(commandService.editPayment(paymentId, command)));
+    }
 }
 

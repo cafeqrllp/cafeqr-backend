@@ -1,5 +1,7 @@
 package com.restaurant.pos.pos.sale.query;
 
+import com.restaurant.pos.product.domain.ProductChannel;
+
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -35,6 +37,13 @@ public final class PosCacheKeys {
     public static final String PREFIX_CUSTOMER_SEARCH = "pos:search:customers:";
     public static final String PREFIX_PRODUCT_PAGE = "pos:products:page:";
     public static final String PREFIX_CUSTOMER_QUICK = "pos:customers:quick:";
+
+    /**
+     * Shape marker for keys holding POS product items. Bump it when fields are added to
+     * {@code PosProductSummaryDto}/{@code ProductBean} so entries cached in the old shape are not served
+     * ("hc" = items carry hiddenChannels; an old entry would otherwise read as "nothing hidden").
+     */
+    public static final String PRODUCT_ITEM_SHAPE = "hc";
 
     // ═══════════════════════════════════════════════════════════════════════
     // BASE TTL CONSTANTS
@@ -107,7 +116,7 @@ public final class PosCacheKeys {
     }
 
     public static String initialProducts(UUID clientId, UUID orgId, long version) {
-        return PREFIX_INITIAL_PRODUCTS + clientId + ":" + orgId + ":v" + version;
+        return PREFIX_INITIAL_PRODUCTS + clientId + ":" + orgId + ":v" + version + ":" + PRODUCT_ITEM_SHAPE;
     }
 
     public static String initialProducts(UUID clientId, UUID orgId) {
@@ -126,15 +135,19 @@ public final class PosCacheKeys {
     // PARAMETERIZED KEY BUILDERS (versioned)
     // ═══════════════════════════════════════════════════════════════════════
 
-    public static String productSearch(UUID clientId, UUID orgId, long version, UUID categoryId, String search, int limit) {
-        return PREFIX_PRODUCT_SEARCH + clientId + ":" + orgId + ":v" + version + ":"
+    /** Channel is part of the key so a TABLE list is never served from a TAKEAWAY entry. */
+    public static String productSearch(UUID clientId, UUID orgId, long version, UUID categoryId, String search, int limit,
+                                       ProductChannel channel) {
+        return PREFIX_PRODUCT_SEARCH + clientId + ":" + orgId + ":v" + version + ":" + PRODUCT_ITEM_SHAPE + ":"
+                + channelSegment(channel) + ":"
                 + (categoryId != null ? categoryId : "all") + ":"
                 + (search != null ? search.toLowerCase() : "all") + ":"
                 + limit;
     }
 
-    public static String productSearch(UUID clientId, UUID orgId, UUID categoryId, String search, int limit) {
-        return productSearch(clientId, orgId, 1L, categoryId, search, limit);
+    public static String productSearch(UUID clientId, UUID orgId, UUID categoryId, String search, int limit,
+                                       ProductChannel channel) {
+        return productSearch(clientId, orgId, 1L, categoryId, search, limit, channel);
     }
 
     public static String customerSearch(UUID clientId, UUID orgId, long version, boolean creditOnly, String search, int limit) {
@@ -148,16 +161,24 @@ public final class PosCacheKeys {
         return customerSearch(clientId, orgId, 1L, creditOnly, search, limit);
     }
 
-    public static String productPage(UUID clientId, UUID orgId, long version, UUID categoryId, String search, int limit, String cursor) {
-        return PREFIX_PRODUCT_PAGE + clientId + ":" + orgId + ":v" + version + ":"
+    /** Channel is part of the key so a TABLE page is never served from a TAKEAWAY entry. */
+    public static String productPage(UUID clientId, UUID orgId, long version, UUID categoryId, String search, int limit,
+                                     String cursor, ProductChannel channel) {
+        return PREFIX_PRODUCT_PAGE + clientId + ":" + orgId + ":v" + version + ":" + PRODUCT_ITEM_SHAPE + ":"
+                + channelSegment(channel) + ":"
                 + (categoryId != null ? categoryId : "all") + ":"
                 + (search != null ? search.toLowerCase() : "all") + ":"
                 + limit + ":"
                 + (cursor != null ? cursor : "first");
     }
 
-    public static String productPage(UUID clientId, UUID orgId, UUID categoryId, String search, int limit, String cursor) {
-        return productPage(clientId, orgId, 1L, categoryId, search, limit, cursor);
+    public static String productPage(UUID clientId, UUID orgId, UUID categoryId, String search, int limit, String cursor,
+                                     ProductChannel channel) {
+        return productPage(clientId, orgId, 1L, categoryId, search, limit, cursor, channel);
+    }
+
+    private static String channelSegment(ProductChannel channel) {
+        return "ch-" + (channel != null ? channel.name() : ProductChannel.TAKEAWAY.name());
     }
 
     public static String customerQuickSearch(UUID clientId, UUID orgId, long version, String search, int limit) {

@@ -123,6 +123,17 @@ public class ReportController {
         return ResponseEntity.ok(ApiResponse.success(reportService.getHourlySales(from, to, orgId, terminalId)));
     }
 
+    @GetMapping("/order-type-history")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MANAGER', 'STAFF')")
+    public ResponseEntity<ApiResponse<List<OrderTypeSalesDto>>> getOrderTypeSalesHistory(
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to,
+            @RequestParam(required = false) UUID orgId,
+            @RequestParam(required = false) UUID terminalId) {
+        validateReportRange(from, to);
+        return ResponseEntity.ok(ApiResponse.success(reportService.getOrderTypeSalesHistory(from, to, orgId, terminalId)));
+    }
+
     @GetMapping("/invoices")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MANAGER', 'STAFF')")
     public ResponseEntity<ApiResponse<List<InvoiceReportDto>>> getInvoices(

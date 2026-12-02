@@ -52,6 +52,11 @@ public class RoleEntity extends BaseEntity {
     @Builder.Default
     private Boolean canPrintOrder = true;
 
+    /** Settle Payment button on kitchen/table orders in the POS order type panel. */
+    @Column(name = "can_settle_payment")
+    @Builder.Default
+    private Boolean canSettlePayment = true;
+
     /** Manual "No Sale" drawer open from the POS. */
     @Column(name = "can_open_cash_drawer")
     @Builder.Default

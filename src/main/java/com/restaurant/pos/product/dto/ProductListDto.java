@@ -32,9 +32,12 @@ public class ProductListDto {
     private boolean isAvailable;
     @JsonProperty("isDeliveryVisible")
     private boolean isDeliveryVisible;
+    private java.util.List<String> hiddenChannels;
     private String imageUrl;
     private UUID categoryId;
     private String categoryName;
+    /** False when the product's category is inactive; null when the product has no category. */
+    private Boolean categoryActive;
 
     private String uomName;
     private UUID uomId;
@@ -43,6 +46,7 @@ public class ProductListDto {
     private String barcode;
     private String productType;
     private BigDecimal taxRate;
+    private BigDecimal purchaseTaxRate;
     private String taxCode;
     @JsonProperty("isActive")
     private boolean isActive;

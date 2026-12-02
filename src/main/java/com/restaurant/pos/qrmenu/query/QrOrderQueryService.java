@@ -10,6 +10,7 @@ import com.restaurant.pos.common.service.SystemConfigurationService;
 import com.restaurant.pos.order.domain.Order;
 import com.restaurant.pos.order.domain.OrderLine;
 import com.restaurant.pos.product.domain.Product;
+import com.restaurant.pos.product.domain.ProductChannel;
 import com.restaurant.pos.product.repository.ProductRepository;
 import com.restaurant.pos.qrmenu.repository.QrOrderRepository;
 import com.restaurant.pos.subscription.domain.ModuleName;
@@ -352,6 +353,7 @@ public class QrOrderQueryService {
 
         return products.stream()
                 .filter(Product::isAvailable)
+                .filter(p -> p.isVisibleOn(ProductChannel.QR_SCAN))
                 .filter(p -> !p.isIngredient())
                 .filter(p -> p.getProductType() == null || !"INGREDIENT".equalsIgnoreCase(p.getProductType().trim()))
                 .map(p -> {

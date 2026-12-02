@@ -5,7 +5,15 @@ import com.restaurant.pos.order.dto.CreateOrderRequest;
 import com.restaurant.pos.order.dto.IdempotentCreateResult;
 import com.restaurant.pos.order.dto.OrderDtoMapper;
 import com.restaurant.pos.order.dto.OrderResponseDto;
+import com.restaurant.pos.common.exception.BusinessException;
+import com.restaurant.pos.common.tenant.TenantContext;
+import com.restaurant.pos.order.domain.OrderLine;
+import com.restaurant.pos.order.domain.OrderType;
+import com.restaurant.pos.order.service.ChannelAvailabilityGuard;
 import com.restaurant.pos.order.service.OrderRequestFingerprintService;
+import com.restaurant.pos.product.domain.Product;
+import com.restaurant.pos.product.domain.ProductChannel;
+import com.restaurant.pos.product.repository.ProductRepository;
 import com.restaurant.pos.order.service.OrderService;
 import com.restaurant.pos.outbox.service.OutboxService;
 import com.restaurant.pos.pos.sale.query.PosCacheInvalidationService;
@@ -20,6 +28,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -36,6 +45,7 @@ class PosSaleCommandServiceTest {
     private OrderRequestFingerprintService fingerprintService;
     private OutboxService outboxService;
     private PosCacheInvalidationService cacheInvalidationService;
+    private ProductRepository productRepository;
     private PosSaleCommandService service;
 
     private UUID clientId;
@@ -50,10 +60,12 @@ class PosSaleCommandServiceTest {
         fingerprintService = mock(OrderRequestFingerprintService.class);
         outboxService = mock(OutboxService.class);
         cacheInvalidationService = mock(PosCacheInvalidationService.class);
+        productRepository = mock(ProductRepository.class);
 
         service = new PosSaleCommandService(
                 orderService, orderDtoMapper, fingerprintService,
-                outboxService, cacheInvalidationService
+                outboxService, cacheInvalidationService,
+                new ChannelAvailabilityGuard(productRepository)
         );
 
         clientId = UUID.randomUUID();
@@ -382,6 +394,89 @@ class PosSaleCommandServiceTest {
         Map<String, Object> payload = payloadCaptor.getAllValues().get(loyaltyIdx);
         assertThat(payload.get("redeemPoints")).isEqualTo(150);
         assertThat(payload.get("loyaltyEligibleAmount")).isEqualTo("300.00");
+    }
+
+    // ─── Channel availability: derived from the order's fulfillmentType ──
+
+    private Order saleWithTableHiddenProduct(String fulfillmentType, String tableNumber) {
+        Product burger = new Product();
+        burger.setId(UUID.randomUUID());
+        burger.setName("Burger");
+        burger.setClientId(clientId);
+        burger.setHiddenChannelSet(java.util.Set.of(ProductChannel.TABLE));
+        when(productRepository.findByIdIn(anyList())).thenReturn(List.of(burger));
+
+        Order order = buildOrder("KITCHEN", "PENDING", null, false, null);
+        order.setOrderType(OrderType.SALE);
+        order.setFulfillmentType(fulfillmentType);
+        order.setTableNumber(tableNumber);
+        OrderLine line = new OrderLine();
+        line.setProductId(burger.getId());
+        line.setProductName("Burger");
+        order.setLines(new java.util.ArrayList<>(List.of(line)));
+        return order;
+    }
+
+    @Test
+    void dineInOrderWithTableHiddenProduct_isRejectedBeforeCreation() {
+        TenantContext.setCurrentTenant(clientId);
+        try {
+            Order order = saleWithTableHiddenProduct("DINE_IN", "T1");
+            stubCreateOrderReturning(order);
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> service.createSaleOrder(buildRequest(), "idem-key-1"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessage("Item not available for TABLE: Burger");
+            verify(orderService, never()).createOrderIdempotently(any());
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    void sameOrderAsTakeaway_isCreated() {
+        TenantContext.setCurrentTenant(clientId);
+        try {
+            Order order = saleWithTableHiddenProduct("TAKEAWAY", null);
+            stubCreateOrderReturning(order);
+
+            PosSaleCommandService.CreateSaleResult result = service.createSaleOrder(buildRequest(), "idem-key-1");
+
+            assertThat(result.created()).isTrue();
+            verify(orderService).createOrderIdempotently(order);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    void counterSaleOrderWithTableHiddenProduct_isCreatedAsTakeaway() {
+        TenantContext.setCurrentTenant(clientId);
+        try {
+            // Counter sale posts fulfillmentType TAKEAWAY with no table; a COUNTER pseudo-table also maps to TAKEAWAY
+            Order order = saleWithTableHiddenProduct("DINE_IN", "COUNTER");
+            stubCreateOrderReturning(order);
+
+            assertThat(service.createSaleOrder(buildRequest(), "idem-key-1").created()).isTrue();
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    void offlineReplayedOrderWithHiddenProduct_isStillCreated() {
+        TenantContext.setCurrentTenant(clientId);
+        try {
+            Order order = saleWithTableHiddenProduct("DINE_IN", "T1");
+            stubCreateOrderReturning(order);
+            CreateOrderRequest request = buildRequest();
+            request.setOrderSource("OFFLINE");
+
+            assertThat(service.createSaleOrder(request, "idem-key-1").created()).isTrue();
+        } finally {
+            TenantContext.clear();
+        }
     }
 
     // ─── Credit order (isCredit=true) still gets print + notification ───

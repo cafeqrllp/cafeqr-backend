@@ -10,6 +10,7 @@ import com.restaurant.pos.paymenttype.domain.PaymentType;
 import com.restaurant.pos.paymenttype.query.PaymentTypeQueryService;
 import com.restaurant.pos.pos.sale.dto.*;
 import com.restaurant.pos.product.domain.Category;
+import com.restaurant.pos.product.domain.ProductChannel;
 import com.restaurant.pos.product.service.ProductService;
 import com.restaurant.pos.table.domain.RestaurantTable;
 import com.restaurant.pos.table.service.RestaurantTableService;
@@ -328,14 +329,15 @@ public class PosSaleQueryService {
      * Uses Redis cache-aside with graceful DB fallback.
      */
     @Transactional(readOnly = true)
-    public List<ProductBean> searchScreenProducts(UUID categoryId, String search, int requestedLimit) {
+    public List<ProductBean> searchScreenProducts(UUID categoryId, String search, int requestedLimit, ProductChannel channel) {
         TenantOrgContext ctx = resolveTenantOrgContext(null);
         int limit = Math.min(Math.max(requestedLimit, 1), 100);
         String normSearch = normalizeSearch(search);
         boolean includeImages = getConfigurations().isMenuImagesEnabled();
+        ProductChannel effectiveChannel = channel != null ? channel : ProductChannel.TAKEAWAY;
 
         long version = versionService.getVersion(PosCacheVersionService.Namespace.PRODUCTS, ctx.clientId(), ctx.orgId());
-        String cacheKey = PosCacheKeys.productSearch(ctx.clientId(), ctx.orgId(), version, categoryId, normSearch, limit) + (includeImages ? "" : ":noimg");
+        String cacheKey = PosCacheKeys.productSearch(ctx.clientId(), ctx.orgId(), version, categoryId, normSearch, limit, effectiveChannel) + (includeImages ? "" : ":noimg");
 
         Optional<List<ProductBean>> cached = redisCacheService.get(cacheKey, new TypeReference<List<ProductBean>>() {
         });
@@ -345,7 +347,7 @@ public class PosSaleQueryService {
         }
 
         List<PosProductSummaryView> views = projectionRepository.findProductsKeyset(
-                ctx.clientId(), ctx.orgId(), categoryId, normSearch, null, null, limit);
+                ctx.clientId(), ctx.orgId(), categoryId, normSearch, null, null, limit, effectiveChannel.name());
 
         List<ProductBean> result = views.stream().map(p -> mapProductBean(p, includeImages)).toList();
         redisCacheService.put(cacheKey, result, PosCacheKeys.jittered(PosCacheKeys.TTL_PRODUCT_SEARCH));
@@ -488,8 +490,12 @@ public class PosSaleQueryService {
 
     private com.restaurant.pos.pos.sale.dto.PosProductPageResponse getInitialProductPage(UUID clientId, UUID orgId, boolean includeImages) {
         long version = versionService.getVersion(PosCacheVersionService.Namespace.PRODUCTS, clientId, orgId);
-        // ":uom" segment: cached pages written before UOM fields were added must not be served.
-        String cacheKey = PosCacheKeys.initialProducts(clientId, orgId, version) + ":uom" + (includeImages ? "" : ":noimg");
+        // The order mode is not known at bootstrap, so the initial grid is the TAKEAWAY list
+        // (spec: "if the mode is unknown, show the TAKEAWAY list"); the channel is part of the key.
+        ProductChannel channel = ProductChannel.TAKEAWAY;
+        // ":uom" segment: cached pages written before UOM fields were added must not be served
+        // (the item-shape marker inside initialProducts(...) does the same for hiddenChannels).
+        String cacheKey = PosCacheKeys.initialProducts(clientId, orgId, version) + ":uom:ch-" + channel.name() + (includeImages ? "" : ":noimg");
         Optional<PosProductPageDto> cached = redisCacheService.get(cacheKey, PosProductPageDto.class);
         if (cached.isPresent()) {
             PosProductPageDto dto = cached.get();
@@ -502,7 +508,7 @@ public class PosSaleQueryService {
         try {
             return singleFlightLoader.loadAndCache(cacheKey, () -> {
                 List<PosProductSummaryView> products = projectionRepository.findProductsKeyset(
-                        clientId, orgId, null, null, null, null, 10001);
+                        clientId, orgId, null, null, null, null, 10001, channel.name());
                 boolean hasMore = products.size() > 10000;
                 if (hasMore) {
                     products = products.subList(0, 10000);
@@ -566,33 +572,7 @@ public class PosSaleQueryService {
     }
 
     private ProductBean mapProductBean(PosProductSummaryView p, boolean includeImages) {
-        return ProductBean.builder()
-                .id(p.getId())
-                .name(p.getName())
-                .description(p.getDescription())
-                .price(p.getPrice())
-                .costPrice(p.getCostPrice())
-                .mrp(p.getMrp())
-                .isAvailable(p.getIsAvailable())
-                .imageUrl(includeImages ? p.getImageUrl() : null)
-                .categoryId(p.getCategoryId())
-                .categoryName(p.getCategoryName())
-                .productCode(p.getProductCode())
-                .barcode(p.getBarcode())
-                .productType(p.getProductType())
-                .taxRate(p.getTaxRate())
-                .taxCode(p.getTaxCode())
-                .isPackagedGood(p.getIsPackagedGood())
-                .isVariablePrice(p.getIsVariablePrice())
-                .isVariant(p.getIsVariant())
-                .hasVariants(p.getHasVariants())
-                .variantCount(p.getVariantCount())
-                .hasUpsells(p.getHasUpsells())
-                .upsellCount(p.getUpsellCount())
-                .uomName(p.getUomName())
-                .uomShortName(p.getUomShortName())
-                .uomPrecision(p.getUomPrecision() != null ? p.getUomPrecision() : 0)
-                .build();
+        return ProductBean.from(p, includeImages);
     }
 
     private SalesScreenConfiguration mapSalesScreenConfiguration(ConfigurationDto c) {
@@ -693,15 +673,17 @@ public class PosSaleQueryService {
             UUID categoryId,
             String search,
             int requestedLimit,
-            String cursor) {
+            String cursor,
+            ProductChannel channel) {
 
         int limit = Math.min(Math.max(requestedLimit, 1), 100);
         TenantOrgContext ctx = resolveTenantOrgContext(null);
         String normalizedSearch = (search != null && !search.isBlank()) ? search.trim() : null;
         boolean includeImages = getConfigurations().isMenuImagesEnabled();
+        ProductChannel effectiveChannel = channel != null ? channel : ProductChannel.TAKEAWAY;
 
         long version = versionService.getVersion(PosCacheVersionService.Namespace.PRODUCTS, ctx.clientId(), ctx.orgId());
-        String cacheKey = PosCacheKeys.productPage(ctx.clientId(), ctx.orgId(), version, categoryId, normalizedSearch, limit, cursor) + (includeImages ? "" : ":noimg");
+        String cacheKey = PosCacheKeys.productPage(ctx.clientId(), ctx.orgId(), version, categoryId, normalizedSearch, limit, cursor, effectiveChannel) + (includeImages ? "" : ":noimg");
 
         Optional<PosProductPageDto> cached = redisCacheService.get(cacheKey, PosProductPageDto.class);
         if (cached.isPresent()) {
@@ -729,7 +711,8 @@ public class PosSaleQueryService {
                 normalizedSearch,
                 cursorName,
                 cursorId,
-                limit + 1);
+                limit + 1,
+                effectiveChannel.name());
 
         boolean hasMore = products.size() > limit;
         if (hasMore) {

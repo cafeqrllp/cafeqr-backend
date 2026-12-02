@@ -5,6 +5,7 @@ import com.restaurant.pos.order.dto.CreateOrderRequest;
 import com.restaurant.pos.order.dto.IdempotentCreateResult;
 import com.restaurant.pos.order.dto.OrderDtoMapper;
 import com.restaurant.pos.order.dto.OrderResponseDto;
+import com.restaurant.pos.order.service.ChannelAvailabilityGuard;
 import com.restaurant.pos.order.service.OrderRequestFingerprintService;
 import com.restaurant.pos.order.service.OrderService;
 import com.restaurant.pos.outbox.service.OutboxService;
@@ -47,6 +48,7 @@ public class PosSaleCommandService {
     private final OrderRequestFingerprintService fingerprintService;
     private final OutboxService outboxService;
     private final PosCacheInvalidationService cacheInvalidationService;
+    private final ChannelAvailabilityGuard channelAvailabilityGuard;
 
     /**
      * Creates a new sale order using the transaction-first pipeline and transactional outbox.
@@ -78,6 +80,10 @@ public class PosSaleCommandService {
         Order mappedEntity = orderDtoMapper.toEntity(request);
         mappedEntity.setRequestFingerprint(fingerprint);
         mappedEntity.setSourceLocalRef(sourceLocalRef);
+
+        // Reject products hidden on this order's channel (derived from fulfillmentType, never client-sent).
+        // Offline replays are skipped inside the guard: the sale already happened.
+        channelAvailabilityGuard.assertNewOrderAllowed(mappedEntity, request.getOrderSource());
 
         // Delegate core transactional creation (order, lines, inventory, invoice, payment, accounting)
         IdempotentCreateResult result = orderService.createOrderIdempotently(mappedEntity);

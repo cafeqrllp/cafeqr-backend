@@ -23,6 +23,7 @@ import com.restaurant.pos.outbox.service.OutboxService;
 import com.restaurant.pos.print.domain.PrintJobKind;
 import com.restaurant.pos.print.service.PrintJobService;
 import com.restaurant.pos.product.domain.Product;
+import com.restaurant.pos.product.domain.ProductChannel;
 import com.restaurant.pos.product.repository.ProductRepository;
 import com.restaurant.pos.purchasing.domain.Currency;
 import com.restaurant.pos.purchasing.domain.Customer;
@@ -221,13 +222,7 @@ public class QrOrderCommandService {
         for (Map<String, Object> cartItem : items) {
             UUID productId = UUID.fromString((String) cartItem.get("productId"));
             int qty = ((Number) cartItem.get("quantity")).intValue();
-            Optional<Product> productOpt = productRepository.findWithCategoryById(productId)
-                    .filter(product -> clientId.equals(product.getClientId()))
-                    .filter(product -> orgId == null || product.getOrgId() == null || new UUID(0L, 0L).equals(product.getOrgId()) || orgId.equals(product.getOrgId()))
-                    .filter(Product::isActive)
-                    .filter(Product::isAvailable)
-                    .filter(product -> !product.isIngredient())
-                    .filter(product -> product.getProductType() == null || !"INGREDIENT".equalsIgnoreCase(product.getProductType().trim()));
+            Optional<Product> productOpt = findOrderableProduct(productId, clientId, orgId);
 
             if (productOpt.isEmpty()) {
                 throw new BusinessException("Invalid menu item in order");
@@ -644,6 +639,22 @@ public class QrOrderCommandService {
                     .build());
             customerRepository.save(customer);
         });
+    }
+
+    /**
+     * Resolves a product a QR guest may add to an order. The QR channel is fixed by this
+     * endpoint (never taken from the client), so products hidden on QR_SCAN are rejected here
+     * even when a request is hand-crafted. Package-private for tests.
+     */
+    Optional<Product> findOrderableProduct(UUID productId, UUID clientId, UUID orgId) {
+        return productRepository.findWithCategoryById(productId)
+                .filter(product -> clientId.equals(product.getClientId()))
+                .filter(product -> orgId == null || product.getOrgId() == null || new UUID(0L, 0L).equals(product.getOrgId()) || orgId.equals(product.getOrgId()))
+                .filter(Product::isActive)
+                .filter(Product::isAvailable)
+                .filter(product -> product.isVisibleOn(ProductChannel.QR_SCAN))
+                .filter(product -> !product.isIngredient())
+                .filter(product -> product.getProductType() == null || !"INGREDIENT".equalsIgnoreCase(product.getProductType().trim()));
     }
 
     private void validateSubscription(UUID clientId, UUID orgId) {

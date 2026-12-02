@@ -41,6 +41,8 @@ public class PurchaseOrderQueryService {
     private final com.restaurant.pos.product.repository.ProductRepository productRepository;
     private final com.restaurant.pos.client.repository.OrganizationRepository organizationRepository;
     private final com.restaurant.pos.client.repository.ClientRepository clientRepository;
+    private final com.restaurant.pos.order.repository.PaymentRepository paymentRepository;
+    private final com.restaurant.pos.order.repository.PaymentSplitRepository paymentSplitRepository;
 
     /**
      * Paginated purchase order history list mapped to lightweight PurchaseOrderSummaryDto.
@@ -140,9 +142,31 @@ public class PurchaseOrderQueryService {
      */
     @Transactional(readOnly = true)
     public List<com.restaurant.pos.order.dto.PaymentSplitResponseDto> getPaymentSplits(UUID orderId) {
-        return orderService.getPaymentSplits(orderId).stream()
-                .map(ps -> new com.restaurant.pos.order.dto.PaymentSplitResponseDto(ps.getId(), ps.getPaymentMethod(), ps.getAmount(), ps.getReferenceNo()))
+        // What was actually paid, never a guessed split. (OrderService.getPaymentSplits invents a
+        // 50/50 Cash/Online split for MIXED payments without split rows.)
+        List<com.restaurant.pos.order.domain.Payment> active = paymentRepository.findByOrderId(orderId).stream()
+                .filter(this::isActivePayment)
                 .toList();
+
+        // Current layout: one payment per method, like Sales.
+        List<com.restaurant.pos.order.dto.PaymentSplitResponseDto> perMethod = active.stream()
+                .filter(p -> !"MIXED".equalsIgnoreCase(p.getPaymentMethod()))
+                .map(p -> new com.restaurant.pos.order.dto.PaymentSplitResponseDto(
+                        p.getId(), p.getPaymentMethod(), p.getAmountPaid(), p.getReferenceNo()))
+                .toList();
+        if (!perMethod.isEmpty()) {
+            return perMethod;
+        }
+
+        // Older layout: a single MIXED payment with split rows underneath.
+        return active.stream()
+                .filter(p -> "MIXED".equalsIgnoreCase(p.getPaymentMethod()))
+                .findFirst()
+                .map(p -> paymentSplitRepository.findByPaymentIdOrderByCreatedAtAsc(p.getId()).stream()
+                        .map(ps -> new com.restaurant.pos.order.dto.PaymentSplitResponseDto(
+                                ps.getId(), ps.getPaymentMethod(), ps.getAmount(), ps.getReferenceNo()))
+                        .toList())
+                .orElse(List.of());
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -447,6 +471,55 @@ public class PurchaseOrderQueryService {
                 .collect(java.util.stream.Collectors.toList());
     }
 
+    private boolean isActivePayment(com.restaurant.pos.order.domain.Payment p) {
+        return !"N".equalsIgnoreCase(p.getIsactive())
+                && !"VOID".equalsIgnoreCase(p.getDocStatus()) && !"VOIDED".equalsIgnoreCase(p.getDocStatus());
+    }
+
+    /**
+     * Actual per-method amounts for MIXED purchase orders, keyed by order id. Current orders have one
+     * payment per method; older ones have a single MIXED payment with split rows. Orders with neither
+     * are absent from the result.
+     */
+    private Map<UUID, Map<String, java.math.BigDecimal>> loadMixedSplitsByOrder(List<Order> orders) {
+        List<UUID> mixedIds = orders.stream()
+                .filter(o -> o.getPaymentMethod() != null && "MIXED".equalsIgnoreCase(o.getPaymentMethod().trim()))
+                .map(Order::getId)
+                .toList();
+        if (mixedIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Map<String, java.math.BigDecimal>> result = new java.util.HashMap<>();
+        Map<UUID, UUID> legacyPaymentToOrder = new java.util.HashMap<>();
+        java.util.Set<UUID> perMethodOrders = new java.util.HashSet<>();
+        for (com.restaurant.pos.order.domain.Payment p : paymentRepository.findByOrderIdIn(mixedIds)) {
+            if (!isActivePayment(p) || p.getOrderId() == null) {
+                continue;
+            }
+            if ("MIXED".equalsIgnoreCase(p.getPaymentMethod())) {
+                legacyPaymentToOrder.put(p.getId(), p.getOrderId());
+            } else if (p.getAmountPaid() != null) {
+                String m = p.getPaymentMethod() != null ? p.getPaymentMethod().trim().toUpperCase() : "CASH";
+                perMethodOrders.add(p.getOrderId());
+                result.computeIfAbsent(p.getOrderId(), k -> new java.util.LinkedHashMap<>())
+                        .merge(m, p.getAmountPaid(), java.math.BigDecimal::add);
+            }
+        }
+        if (!legacyPaymentToOrder.isEmpty()) {
+            for (com.restaurant.pos.order.domain.PaymentSplit s
+                    : paymentSplitRepository.findByPaymentIdInOrderByCreatedAtAsc(legacyPaymentToOrder.keySet())) {
+                UUID orderId = legacyPaymentToOrder.get(s.getPaymentId());
+                if (orderId == null || s.getAmount() == null || perMethodOrders.contains(orderId)) {
+                    continue;
+                }
+                String m = s.getPaymentMethod() != null ? s.getPaymentMethod().trim().toUpperCase() : "CASH";
+                result.computeIfAbsent(orderId, k -> new java.util.LinkedHashMap<>())
+                        .merge(m, s.getAmount(), java.math.BigDecimal::add);
+            }
+        }
+        return result;
+    }
+
     @Transactional(readOnly = true)
     public List<com.restaurant.pos.order.dto.report.PaymentBreakdownDto> getPurchasePaymentBreakdown(
             java.time.Instant from, java.time.Instant to, UUID orgId, UUID vendorId, UUID warehouseId) {
@@ -454,6 +527,8 @@ public class PurchaseOrderQueryService {
 
         java.util.Map<String, java.math.BigDecimal[]> methodMap = new java.util.LinkedHashMap<>();
         java.math.BigDecimal totalAllPurchases = java.math.BigDecimal.ZERO;
+
+        Map<UUID, Map<String, java.math.BigDecimal>> mixedSplitsByOrder = loadMixedSplitsByOrder(orders);
 
         for (Order o : orders) {
             String status = o.getOrderStatus() != null ? o.getOrderStatus().toUpperCase() : "";
@@ -470,6 +545,18 @@ public class PurchaseOrderQueryService {
 
             java.math.BigDecimal amount = safe(o.getGrandTotal());
             totalAllPurchases = totalAllPurchases.add(amount);
+
+            // MIXED: report the amounts actually paid per method, not the combined total.
+            Map<String, java.math.BigDecimal> splits = mixedSplitsByOrder.get(o.getId());
+            if ("MIXED".equals(method) && splits != null && !splits.isEmpty()) {
+                for (Map.Entry<String, java.math.BigDecimal> s : splits.entrySet()) {
+                    java.math.BigDecimal[] entry = methodMap.computeIfAbsent(s.getKey(),
+                            k -> new java.math.BigDecimal[]{java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO});
+                    entry[0] = entry[0].add(java.math.BigDecimal.ONE);
+                    entry[1] = entry[1].add(s.getValue());
+                }
+                continue;
+            }
 
             methodMap.computeIfAbsent(method, k -> new java.math.BigDecimal[]{java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO});
             java.math.BigDecimal[] entry = methodMap.get(method);

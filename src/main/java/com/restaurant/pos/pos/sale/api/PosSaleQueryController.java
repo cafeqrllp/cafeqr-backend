@@ -1,7 +1,9 @@
 package com.restaurant.pos.pos.sale.api;
 
 import com.restaurant.pos.common.dto.ApiResponse;
+import com.restaurant.pos.common.exception.BusinessException;
 import com.restaurant.pos.common.security.StaffAccess;
+import com.restaurant.pos.product.domain.ProductChannel;
 import com.restaurant.pos.pos.sale.query.PosSaleQueryService;
 import com.restaurant.pos.pos.sale.query.PosSaleSummaryView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -123,7 +125,13 @@ public class PosSaleQueryController {
             @RequestParam(required = false) String categoryId,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
-            @RequestParam(required = false) String cursor) {
+            @RequestParam(required = false) String cursor,
+            @Parameter(description = "Ordering channel (TABLE, TAKEAWAY, DELIVERY, QR_SCAN). Defaults to TAKEAWAY.")
+            @RequestParam(required = false) String channel) {
+        // Invalid value -> BusinessException -> 400 via GlobalExceptionHandler
+        ProductChannel resolvedChannel = (channel == null || channel.isBlank())
+                ? ProductChannel.TAKEAWAY
+                : ProductChannel.parse(channel).orElseThrow(() -> new BusinessException("Invalid channel: " + channel));
         final long start = System.nanoTime();
         try {
             UUID resolvedCategoryId = null;
@@ -135,9 +143,9 @@ public class PosSaleQueryController {
                 }
             }
             com.restaurant.pos.pos.sale.dto.PosProductPageResponse response =
-                    queryService.getProducts(resolvedCategoryId, search, limit, cursor);
-            log.debug("POS product page loaded in {} ms; categoryId={}, resolvedCategoryId={}, searchPresent={}, requestedLimit={}, returned={}, hasMore={}",
-                    elapsedMs(start), categoryId, resolvedCategoryId, search != null && !search.isBlank(), limit, response.items().size(), response.hasMore());
+                    queryService.getProducts(resolvedCategoryId, search, limit, cursor, resolvedChannel);
+            log.debug("POS product page loaded in {} ms; categoryId={}, resolvedCategoryId={}, channel={}, searchPresent={}, requestedLimit={}, returned={}, hasMore={}",
+                    elapsedMs(start), categoryId, resolvedCategoryId, resolvedChannel, search != null && !search.isBlank(), limit, response.items().size(), response.hasMore());
             return ResponseEntity.ok(ApiResponse.success(response));
         } catch (Exception ex) {
             log.error("POS product page failed after {} ms; categoryId={}, limit={}", elapsedMs(start), categoryId, limit, ex);

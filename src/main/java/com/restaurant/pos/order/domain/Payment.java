@@ -75,6 +75,10 @@ public class Payment extends BaseEntity {
     @Column(name = "expense_id")
     private UUID expenseId;
 
+    /** The voided payment this one replaced (credit settlement edits); null for first-version payments. */
+    @Column(name = "revised_from_payment_id")
+    private UUID revisedFromPaymentId;
+
 
 
     @Column(name = "payment_date")

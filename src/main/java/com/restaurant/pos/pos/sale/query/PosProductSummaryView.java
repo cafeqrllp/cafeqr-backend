@@ -36,4 +36,6 @@ public interface PosProductSummaryView {
     String getUomName();
     String getUomShortName();
     Integer getUomPrecision();
+    /** Raw products.hidden_channels CSV (null when nothing is hidden). */
+    String getHiddenChannels();
 }

@@ -1,11 +1,16 @@
 package com.restaurant.pos.pos.sale.query;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.restaurant.pos.product.domain.ProductChannel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -44,6 +49,23 @@ public class PosProductSummaryDto implements PosProductSummaryView {
     private String uomShortName;
     private Integer uomPrecision;
 
+    /**
+     * Channels this product is hidden on (filterable channel names, enum order), serialized as
+     * {@code hiddenChannels} and always present so clients can tell "none hidden" from an old item.
+     * Named differently in Java because {@link #getHiddenChannels()} returns the raw CSV of the view.
+     */
+    @Builder.Default
+    @JsonProperty("hiddenChannels")
+    private List<String> hiddenChannelList = new ArrayList<>();
+
+    /** Raw CSV form required by {@link PosProductSummaryView}; JSON uses {@link #hiddenChannelList}. */
+    @Override
+    @JsonIgnore
+    public String getHiddenChannels() {
+        return ProductChannel.toCsv(ProductChannel.parseList(
+                hiddenChannelList == null ? null : String.join(",", hiddenChannelList)));
+    }
+
     public static PosProductSummaryDto from(PosProductSummaryView v) {
         return from(v, true);
     }
@@ -78,6 +100,7 @@ public class PosProductSummaryDto implements PosProductSummaryView {
                 .uomName(v.getUomName())
                 .uomShortName(v.getUomShortName())
                 .uomPrecision(v.getUomPrecision() != null ? v.getUomPrecision() : 0)
+                .hiddenChannelList(new ArrayList<>(ProductChannel.namesOf(v.getHiddenChannels())))
                 .build();
     }
 }
