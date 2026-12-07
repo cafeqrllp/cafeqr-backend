@@ -149,6 +149,7 @@ public interface PosSaleProjectionRepository extends JpaRepository<Order, UUID> 
           AND o.isactive = 'Y'
           AND (:orgId IS NULL OR o.org_id = CAST(:orgId AS uuid))
           AND o.order_status NOT IN ('COMPLETED', 'CANCELLED', 'VOID')
+          AND o.order_status <> 'MERGED'
         ORDER BY o.order_date DESC, o.created_at DESC
         """, nativeQuery = true)
     Slice<PosSaleSummaryView> findLiveSalesOrders(
@@ -196,6 +197,7 @@ public interface PosSaleProjectionRepository extends JpaRepository<Order, UUID> 
           AND o.isactive = 'Y'
           AND (:orgId IS NULL OR o.org_id = CAST(:orgId AS uuid))
           AND o.order_status NOT IN ('COMPLETED', 'CANCELLED', 'VOID')
+          AND o.order_status <> 'MERGED'
           AND (
               CAST(:cursorTime AS timestamp) IS NULL
               OR o.updated_at > CAST(:cursorTime AS timestamp)
@@ -212,23 +214,47 @@ public interface PosSaleProjectionRepository extends JpaRepository<Order, UUID> 
 
     /**
      * Returns IDs of orders that were in "live" status before the cursor
-     * but have since moved to a terminal status (COMPLETED, PAID, CANCELLED, VOID).
+     * but have since moved to a terminal status (COMPLETED, PAID, CANCELLED, VOID) or were
+     * merged into another order (MERGED).
      * The frontend uses these to remove orders from its local live-orders state.
+     * Two arms so each keeps an index path on every poll: the terminal arm matches the
+     * idx_orders_pos_live_terminal_sync predicate exactly; the MERGED arm implies the
+     * idx_orders_pos_live_incremental predicate (NOT IN the three terminal statuses).
      */
     @Query(value = """
-        SELECT o.id
-        FROM orders o
-        WHERE o.client_id = :clientId
-          AND o.order_type = 'SALE'
-          AND o.isactive = 'Y'
-          AND (:orgId IS NULL OR o.org_id = CAST(:orgId AS uuid))
-          AND o.order_status IN ('COMPLETED', 'CANCELLED', 'VOID')
-          AND (
-              CAST(:cursorTime AS timestamp) IS NULL
-              OR o.updated_at > CAST(:cursorTime AS timestamp)
-              OR (o.updated_at = CAST(:cursorTime AS timestamp) AND (CAST(:cursorId AS uuid) IS NULL OR o.id > CAST(:cursorId AS uuid)))
-          )
-        ORDER BY o.updated_at ASC, o.id ASC
+        SELECT removed.id
+        FROM (
+            (SELECT o.id, o.updated_at
+             FROM orders o
+             WHERE o.client_id = :clientId
+               AND o.order_type = 'SALE'
+               AND o.isactive = 'Y'
+               AND (:orgId IS NULL OR o.org_id = CAST(:orgId AS uuid))
+               AND o.order_status IN ('COMPLETED', 'CANCELLED', 'VOID')
+               AND (
+                   CAST(:cursorTime AS timestamp) IS NULL
+                   OR o.updated_at > CAST(:cursorTime AS timestamp)
+                   OR (o.updated_at = CAST(:cursorTime AS timestamp) AND (CAST(:cursorId AS uuid) IS NULL OR o.id > CAST(:cursorId AS uuid)))
+               )
+             ORDER BY o.updated_at ASC, o.id ASC
+             LIMIT 200)
+            UNION ALL
+            (SELECT o.id, o.updated_at
+             FROM orders o
+             WHERE o.client_id = :clientId
+               AND o.order_type = 'SALE'
+               AND o.isactive = 'Y'
+               AND (:orgId IS NULL OR o.org_id = CAST(:orgId AS uuid))
+               AND o.order_status = 'MERGED'
+               AND (
+                   CAST(:cursorTime AS timestamp) IS NULL
+                   OR o.updated_at > CAST(:cursorTime AS timestamp)
+                   OR (o.updated_at = CAST(:cursorTime AS timestamp) AND (CAST(:cursorId AS uuid) IS NULL OR o.id > CAST(:cursorId AS uuid)))
+               )
+             ORDER BY o.updated_at ASC, o.id ASC
+             LIMIT 200)
+        ) removed
+        ORDER BY removed.updated_at ASC, removed.id ASC
         LIMIT 200
         """, nativeQuery = true)
     java.util.List<UUID> findRemovedLiveOrderIdsSince(

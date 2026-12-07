@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -64,6 +65,13 @@ public class OrderResponseDto {
 
     @Schema(description = "Dining table number if applicable")
     private String tableNumber;
+
+    @Schema(description = "Display label for all tables on the order, e.g. \"T4 + T5\"; equals tableNumber when only one table is used")
+    private String tableLabel;
+
+    @Schema(description = "Tables currently occupied by this order: the primary table first, then joined tables in link order")
+    @Builder.Default
+    private List<LinkedTableDto> linkedTables = new ArrayList<>();
 
     @Schema(description = "Storage warehouse UUID")
     private UUID warehouseId;

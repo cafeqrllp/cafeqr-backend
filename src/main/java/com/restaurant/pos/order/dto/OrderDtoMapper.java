@@ -225,6 +225,8 @@ public class OrderDtoMapper {
                 .syncOrigin(order.getSyncOrigin())
                 .tableId(order.getTableId())
                 .tableNumber(order.getTableNumber())
+                .tableLabel(buildTableLabel(order.getTableNumber(), order.getLinkedTables()))
+                .linkedTables(order.getLinkedTables() != null ? order.getLinkedTables() : List.of())
                 .warehouseId(order.getWarehouseId())
                 .vendorId(order.getVendorId())
                 .currencyId(order.getCurrencyId())
@@ -271,6 +273,30 @@ public class OrderDtoMapper {
                 .createdAt(toInstant(order.getCreatedAt(), timezoneResolver.resolveTimezone(order.getClientId(), order.getOrgId())))
                 .updatedAt(toInstant(order.getUpdatedAt(), timezoneResolver.resolveTimezone(order.getClientId(), order.getOrgId())))
                 .build();
+    }
+
+    /**
+     * "T4 + T5": the primary table number followed by each joined table's number in link order.
+     * Equals the plain table number when no other table is joined.
+     */
+    public static String buildTableLabel(String tableNumber, List<LinkedTableDto> linkedTables) {
+        List<LinkedTableDto> tables = linkedTables != null ? linkedTables : List.of();
+        String primary = tableNumber;
+        if (primary == null || primary.isBlank()) {
+            primary = tables.stream().filter(LinkedTableDto::isPrimary)
+                    .map(LinkedTableDto::getTableNumber).findFirst().orElse(null);
+        }
+        StringBuilder label = new StringBuilder(primary != null ? primary : "");
+        for (LinkedTableDto table : tables) {
+            if (table.isPrimary() || table.getTableNumber() == null || table.getTableNumber().isBlank()) {
+                continue;
+            }
+            if (label.length() > 0) {
+                label.append(" + ");
+            }
+            label.append(table.getTableNumber());
+        }
+        return label.length() > 0 ? label.toString() : primary;
     }
 
     private String resolveCancelReason(Order order) {
@@ -440,6 +466,7 @@ public class OrderDtoMapper {
             order.setSyncOrigin(request.getSyncOrigin());
         order.setTableId(request.getTableId());
         order.setTableNumber(request.getTableNumber());
+        order.setAdditionalTableIds(request.getAdditionalTableIds());
         order.setWarehouseId(request.getWarehouseId());
         order.setVendorId(request.getVendorId());
         order.setPricelistId(request.getPricelistId());

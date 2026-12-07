@@ -58,10 +58,13 @@ public class OrderOverviewService {
             "WHEN UPPER(o.fulfillment_type) = 'DELIVERY' THEN 'DELIVERY' " +
             "ELSE 'DINE_IN' END";
 
-    /** Active, non-void orders (shared with the rollup job so both count the same orders). */
+    /**
+     * Active, non-void orders (shared with the rollup job so both count the same orders).
+     * MERGED orders are left out too: their items moved to the target order, which counts them.
+     */
     static final String ACTIVE_FILTER =
             "o.isactive = 'Y' " +
-            "AND COALESCE(UPPER(o.order_status), '') NOT IN ('VOID', 'VOIDED') " +
+            "AND COALESCE(UPPER(o.order_status), '') NOT IN ('VOID', 'VOIDED', 'MERGED') " +
             "AND o.order_no NOT LIKE '%\\_VOID\\_%' ESCAPE '\\' ";
 
     private static final String UUID_RE =

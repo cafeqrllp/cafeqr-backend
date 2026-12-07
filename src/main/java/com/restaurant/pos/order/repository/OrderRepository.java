@@ -6,7 +6,9 @@ import com.restaurant.pos.order.domain.OrderType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Repository;
@@ -95,6 +97,15 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
 
     @EntityGraph(attributePaths = "lines")
     Optional<Order> findByIdAndClientIdAndOrgId(UUID id, UUID clientId, UUID orgId);
+
+    /**
+     * Tenant-scoped load that takes a row lock (SELECT ... FOR UPDATE) until the transaction ends.
+     * No entity graph on purpose: lines are fetched lazily after the lock, which keeps the lock on
+     * the orders row only (PostgreSQL refuses FOR UPDATE on the nullable side of an outer join).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :id AND o.clientId = :clientId")
+    Optional<Order> findByIdAndClientIdForUpdate(@Param("id") UUID id, @Param("clientId") UUID clientId);
 
     @EntityGraph(attributePaths = "lines")
     Optional<Order> findByOrderNoAndClientId(String orderNo, UUID clientId);
@@ -222,19 +233,33 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
             @Param("orderNo") String orderNo,
             @Param("clientId") UUID clientId);
 
+    /**
+     * True when a running order has this table as its primary table. A MERGED order does not keep its
+     * table: when the merge kept the table, its open order_tables row moved to the target order.
+     */
     @Query("""
             SELECT COUNT(o) > 0 FROM Order o
             WHERE o.clientId = :clientId
               AND (:orgId IS NULL OR o.orgId = :orgId)
               AND ((:tableId IS NOT NULL AND o.tableId = :tableId) OR (:tableNumber IS NOT NULL AND o.tableNumber = :tableNumber))
               AND o.isactive = 'Y'
-              AND (o.orderStatus IS NULL OR UPPER(o.orderStatus) NOT IN ('COMPLETED', 'CANCELLED', 'VOID', 'PAID'))
+              AND (o.orderStatus IS NULL OR UPPER(o.orderStatus) NOT IN ('COMPLETED', 'CANCELLED', 'VOID', 'PAID', 'MERGED'))
             """)
     boolean existsLiveOrderByTable(
             @Param("clientId") UUID clientId,
             @Param("orgId") UUID orgId,
             @Param("tableId") UUID tableId,
             @Param("tableNumber") String tableNumber);
+
+    /** True when the order is still running (same status rule as {@link #existsLiveOrderByTable}). */
+    @Query("""
+            SELECT COUNT(o) > 0 FROM Order o
+            WHERE o.clientId = :clientId
+              AND o.id = :orderId
+              AND o.isactive = 'Y'
+              AND (o.orderStatus IS NULL OR UPPER(o.orderStatus) NOT IN ('COMPLETED', 'CANCELLED', 'VOID', 'PAID', 'MERGED'))
+            """)
+    boolean existsLiveOrderById(@Param("clientId") UUID clientId, @Param("orderId") UUID orderId);
 
     @Query("""
             SELECT o.clientId AS clientId,
@@ -244,6 +269,7 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
             FROM Order o
             WHERE o.orderType = com.restaurant.pos.order.domain.OrderType.SALE
               AND (o.isactive IS NULL OR o.isactive = 'Y')
+              AND (o.orderStatus IS NULL OR o.orderStatus <> 'MERGED')
             GROUP BY o.clientId
             """)
     List<ClientOrderStatsProjection> aggregateClientOrderStats();
@@ -262,6 +288,7 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
             FROM Order o
             WHERE o.orderType = com.restaurant.pos.order.domain.OrderType.SALE
               AND (o.isactive IS NULL OR o.isactive = 'Y')
+              AND (o.orderStatus IS NULL OR o.orderStatus <> 'MERGED')
             """)
     long countAllSaleOrders();
 
@@ -270,6 +297,7 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
             FROM Order o
             WHERE o.orderType = com.restaurant.pos.order.domain.OrderType.SALE
               AND (o.isactive IS NULL OR o.isactive = 'Y')
+              AND (o.orderStatus IS NULL OR o.orderStatus <> 'MERGED')
             """)
     java.math.BigDecimal sumPlatformGmv();
 

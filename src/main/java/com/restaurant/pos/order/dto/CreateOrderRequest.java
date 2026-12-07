@@ -54,6 +54,9 @@ public class CreateOrderRequest {
     @Schema(description = "Target dining table UUID")
     private UUID tableId;
 
+    @Schema(description = "Additional table UUIDs to join to this order on creation (dine-in only)")
+    private List<UUID> additionalTableIds;
+
     @Schema(description = "Dining table number")
     private String tableNumber;
 

@@ -31,6 +31,8 @@ public class SalesInvoiceReportDto {
     private String invoiceDocStatus;
     private String fulfillmentType;
     private String tableNumber;
+    /** All tables on the bill, e.g. "T4 + T5"; equals tableNumber when only one table was used. */
+    private String tableLabel;
     private String customerName;
     private String customerPhone;
     private List<OrderCustomerDto> customers;
