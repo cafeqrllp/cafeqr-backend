@@ -65,6 +65,7 @@ public class ReportService {
     private final OrderService orderService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final CurrencyScaleService currencyScale;
+    private final OrderTableService orderTableService;
 
 
     // ─── Sales Summary ──────────────────────────────────────────────────────
@@ -253,6 +254,13 @@ public class ReportService {
             if (matchesSalesInvoiceFilter(row, filterType)) {
                 rows.add(row);
             }
+        }
+
+        Map<UUID, String> tableLabels = orderTableService.invoiceTableLabels(orderLookupMap.values());
+        for (SalesInvoiceReportDto row : rows) {
+            row.setTableLabel(row.getOrderId() != null
+                    ? tableLabels.getOrDefault(row.getOrderId(), row.getTableNumber())
+                    : row.getTableNumber());
         }
 
         List<SalesInvoiceReportDto> sortedRows = rows.stream()

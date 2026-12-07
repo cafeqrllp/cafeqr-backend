@@ -266,8 +266,20 @@ public class Order extends BaseEntity {
     @Column(name = "table_id")
     private UUID tableId;
 
+    /** Transient: extra tables to join on creation (taken from the create request, never persisted here). */
+    @Transient
+    private List<UUID> additionalTableIds;
+
+    /** Transient: tables currently occupied by this order (primary first), filled when the order is hydrated. */
+    @Transient
+    @Builder.Default
+    private List<com.restaurant.pos.order.dto.LinkedTableDto> linkedTables = new ArrayList<>();
+
     @Column(name = "original_order_id")
     private UUID originalOrderId;
+
+    @Column(name = "merged_into_order_id")
+    private UUID mergedIntoOrderId;
 
     @Column(name = "revision_number")
     @Builder.Default

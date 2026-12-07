@@ -8,5 +8,6 @@ public enum OrderStatus {
     BILLED,
     COMPLETED,
     CANCELLED,
-    VOID
+    VOID,
+    MERGED
 }

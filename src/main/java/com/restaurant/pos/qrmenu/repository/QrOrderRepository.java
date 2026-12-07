@@ -23,7 +23,7 @@ public interface QrOrderRepository extends JpaRepository<Order, UUID> {
               AND (cast(:orgId as uuid) IS NULL OR o.orgId = :orgId)
               AND ((cast(:tableId as uuid) IS NOT NULL AND o.tableId = :tableId) OR (:tableNumber IS NOT NULL AND o.tableNumber = :tableNumber))
               AND o.isactive = 'Y'
-              AND (o.orderStatus IS NULL OR UPPER(o.orderStatus) NOT IN ('COMPLETED', 'CANCELLED', 'VOID', 'PAID', 'SETTLED', 'CLOSED'))
+              AND (o.orderStatus IS NULL OR UPPER(o.orderStatus) NOT IN ('COMPLETED', 'CANCELLED', 'VOID', 'PAID', 'SETTLED', 'CLOSED', 'MERGED'))
               AND (cast(:since as java.time.LocalDateTime) IS NULL OR o.createdAt >= :since)
             ORDER BY o.createdAt DESC
             """)

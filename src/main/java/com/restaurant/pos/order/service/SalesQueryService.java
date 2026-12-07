@@ -148,7 +148,7 @@ public class SalesQueryService {
             } else if ("COMPLETED_CANCELLED".equalsIgnoreCase(status)) {
                 where.append("AND o.order_status IN ('COMPLETED', 'CANCELLED') AND o.isactive = 'Y' AND o.order_status <> 'VOID' AND o.order_no NOT LIKE '%\\_VOID\\_%' ESCAPE '\\' ");
             } else if ("LIVE".equalsIgnoreCase(status)) {
-                where.append("AND o.order_status NOT IN ('COMPLETED', 'CANCELLED', 'VOID', 'CLOSED') AND o.isactive = 'Y' AND o.order_no NOT LIKE '%\\_VOID\\_%' ESCAPE '\\' ");
+                where.append("AND o.order_status NOT IN ('COMPLETED', 'CANCELLED', 'VOID', 'CLOSED', 'MERGED') AND o.isactive = 'Y' AND o.order_no NOT LIKE '%\\_VOID\\_%' ESCAPE '\\' ");
             } else {
                 where.append("AND o.order_status = :status AND o.isactive = 'Y' AND o.order_status <> 'VOID' AND o.order_no NOT LIKE '%\\_VOID\\_%' ESCAPE '\\' ");
                 params.addValue("status", status);
@@ -227,6 +227,9 @@ public class SalesQueryService {
                 "  SELECT o.id, o.total_amount, o.total_tax_amount, o.total_discount_amount, o.grand_total " +
                 "  FROM orders o " +
                 "  " + whereClause + " " +
+                // A MERGED order keeps its pre-merge totals, but its items now belong to the target
+                // order. It stays listed as history; it must never be summed.
+                "  AND o.order_status <> 'MERGED' " +
                 ") " +
                 "SELECT " +
                 "  COUNT(fo.id) AS total_orders, " +

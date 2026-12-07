@@ -27,6 +27,9 @@ public class OrderSummaryDto {
     private String fulfillmentType;
     private UUID tableId;
     private String tableNumber;
+    private String tableLabel;
+    @Builder.Default
+    private List<LinkedTableDto> linkedTables = new ArrayList<>();
     private UUID customerId;
     private String customerName;
     private String customerPhone;

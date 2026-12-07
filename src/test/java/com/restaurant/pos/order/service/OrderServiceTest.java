@@ -17,6 +17,7 @@ import com.restaurant.pos.order.domain.Payment;
 import com.restaurant.pos.order.domain.PaymentType;
 import com.restaurant.pos.order.dto.CreateOrderRequest;
 import com.restaurant.pos.order.dto.OrderCancelRequest;
+import com.restaurant.pos.order.dto.OrderMoveTableRequest;
 import com.restaurant.pos.order.dto.OrderSettleRequest;
 import com.restaurant.pos.order.repository.OrderRepository;
 import com.restaurant.pos.order.repository.PaymentRepository;
@@ -76,6 +77,8 @@ class OrderServiceTest {
         private CreditCustomerRepository creditCustomerRepository;
         private SystemConfigurationService configurationService;
         private OrderService orderService;
+        private RestaurantTableRepository tableRepository;
+        private OrderTableService orderTableService;
         private com.restaurant.pos.loyalty.command.LoyaltyCommandService loyaltyCommandService;
 
         private UUID clientId;
@@ -84,6 +87,8 @@ class OrderServiceTest {
         @BeforeEach
         void setUp() {
                 orderRepository = mock(OrderRepository.class);
+                tableRepository = mock(RestaurantTableRepository.class);
+                orderTableService = mock(OrderTableService.class);
                 loyaltyCommandService = mock(com.restaurant.pos.loyalty.command.LoyaltyCommandService.class);
                 invoiceRepository = mock(InvoiceRepository.class);
                 paymentRepository = mock(PaymentRepository.class);
@@ -122,7 +127,7 @@ class OrderServiceTest {
                                 accountingPostingService,
                                 mock(InventoryService.class),
                                 mock(com.restaurant.pos.inventory.repository.StockLedgerRepository.class),
-                                mock(RestaurantTableRepository.class),
+                                tableRepository,
                                 sequenceService,
                                 mock(OfflineSequenceLeaseService.class),
                                 mock(PrintJobService.class),
@@ -141,7 +146,8 @@ class OrderServiceTest {
                                 new OrderCalculationService(),
                                 loyaltyCommandService,
                                 mock(org.springframework.context.ApplicationContext.class),
-                                mock(org.springframework.context.ApplicationEventPublisher.class));
+                                mock(org.springframework.context.ApplicationEventPublisher.class),
+                                orderTableService);
 
                 clientId = UUID.randomUUID();
                 orgId = UUID.randomUUID();
@@ -1072,5 +1078,490 @@ class OrderServiceTest {
                                 .isInstanceOf(com.restaurant.pos.common.exception.BusinessException.class)
                                 .hasMessageContaining("credit sales");
                 verify(loyaltyCommandService, never()).redeemPoints(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        void settlingMultiTableOrder_releasesAllLinkedTables() {
+                UUID orderId = UUID.randomUUID();
+                UUID tableId = UUID.randomUUID();
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderNo("SO-1")
+                                .orderType(OrderType.SALE)
+                                .orderStatus("BILLED")
+                                .paymentStatus("PENDING")
+                                .tableId(tableId)
+                                .grandTotal(new BigDecimal("100.00"))
+                                .totalAmount(new BigDecimal("100.00"))
+                                .totalTaxAmount(new BigDecimal("10.00"))
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+
+                Invoice invoice = Invoice.builder()
+                                .id(UUID.randomUUID())
+                                .orderId(orderId)
+                                .invoiceNo("INV-1")
+                                .status("UNPAID")
+                                .docStatus("COMPLETED")
+                                .isPaid(false)
+                                .totalAmount(new BigDecimal("100.00"))
+                                .amountDue(new BigDecimal("100.00"))
+                                .build();
+                invoice.setClientId(clientId);
+                invoice.setOrgId(orgId);
+
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(invoiceRepository.findByOrderId(orderId)).thenReturn(List.of(invoice));
+                when(invoiceRepository.save(any(Invoice.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(sequenceService.generateNextSequence(DocumentType.INBOUND_PAYMENT)).thenReturn("PAY-1");
+                when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+
+                OrderSettleRequest request = new OrderSettleRequest();
+                request.setPaymentMethod("CASH");
+                request.setAmountPaid(new BigDecimal("100.00"));
+
+                orderService.settleOrder(orderId, request);
+
+                verify(orderTableService).releaseAll(order);
+                verify(orderTableService, never()).occupyAll(any());
+        }
+
+        @Test
+        void cancellingMultiTableOrder_releasesAllLinkedTables() {
+                UUID orderId = UUID.randomUUID();
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderNo("SO-1")
+                                .orderType(OrderType.SALE)
+                                .orderStatus("KITCHEN")
+                                .paymentStatus("PENDING")
+                                .tableId(UUID.randomUUID())
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+
+                orderService.cancelOrder(orderId, new OrderCancelRequest());
+
+                verify(orderTableService).releaseAll(order);
+        }
+
+        @Test
+        void movingTable_changesOnlyThePrimaryTable() {
+                UUID orderId = UUID.randomUUID();
+                UUID oldTableId = UUID.randomUUID();
+                UUID newTableId = UUID.randomUUID();
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderNo("SO-1")
+                                .orderType(OrderType.SALE)
+                                .orderStatus("KITCHEN")
+                                .paymentStatus("PENDING")
+                                .tableId(oldTableId)
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+                com.restaurant.pos.table.domain.RestaurantTable target = com.restaurant.pos.table.domain.RestaurantTable
+                                .builder().id(newTableId).tableNumber("T2").status("AVAILABLE").build();
+
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(tableRepository.findByIdAndClientIdAndOrgId(newTableId, clientId, orgId))
+                                .thenReturn(Optional.of(target));
+
+                OrderMoveTableRequest request = new OrderMoveTableRequest();
+                request.setTableId(newTableId);
+                orderService.moveTable(orderId, request);
+
+                verify(orderTableService).replacePrimary(order, target);
+                verify(orderTableService, never()).releaseAll(any());
+                verify(orderTableService, never()).unlinkTable(any(), any());
+                verify(orderTableService, never()).linkTable(any(), any());
+        }
+
+        @Test
+        void creatingDineInOrder_registersPrimaryRow() {
+                UUID tableId = UUID.randomUUID();
+                com.restaurant.pos.table.domain.RestaurantTable table = com.restaurant.pos.table.domain.RestaurantTable
+                                .builder().id(tableId).tableNumber("T1").status("AVAILABLE").build();
+                table.setOrgId(orgId);
+                Order order = Order.builder()
+                                .id(UUID.randomUUID())
+                                .orderStatus("KITCHEN")
+                                .paymentStatus("PENDING")
+                                .tableId(tableId)
+                                .build();
+
+                when(sequenceService.generateNextSequence(DocumentType.SALE_ORDER)).thenReturn("SO-1");
+                when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+                when(tableRepository.findByIdAndClientIdAndOrgId(tableId, clientId, orgId))
+                                .thenReturn(Optional.of(table));
+
+                Order saved = orderService.createOrder(order);
+
+                verify(orderTableService).registerPrimary(saved, table);
+        }
+
+        private Order dineInOrderWithAdditionalTables(UUID primaryTableId, List<UUID> additionalTableIds) {
+                com.restaurant.pos.table.domain.RestaurantTable table = com.restaurant.pos.table.domain.RestaurantTable
+                                .builder().id(primaryTableId).tableNumber("T4").status("AVAILABLE").build();
+                table.setOrgId(orgId);
+                Order order = Order.builder()
+                                .id(UUID.randomUUID())
+                                .orderStatus("KITCHEN")
+                                .paymentStatus("PENDING")
+                                .tableId(primaryTableId)
+                                .additionalTableIds(additionalTableIds)
+                                .build();
+                when(sequenceService.generateNextSequence(DocumentType.SALE_ORDER)).thenReturn("SO-1");
+                when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+                when(tableRepository.findByIdAndClientIdAndOrgId(primaryTableId, clientId, orgId))
+                                .thenReturn(Optional.of(table));
+                return order;
+        }
+
+        @Test
+        void createOrder_withAdditionalTableIds_linksAllTables() {
+                UUID primary = UUID.randomUUID();
+                UUID second = UUID.randomUUID();
+                UUID third = UUID.randomUUID();
+                Order order = dineInOrderWithAdditionalTables(primary, List.of(second, third));
+
+                Order saved = orderService.createOrder(order);
+
+                org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(orderTableService);
+                inOrder.verify(orderTableService).registerPrimary(eq(saved), any());
+                inOrder.verify(orderTableService).linkTable(saved, second);
+                inOrder.verify(orderTableService).linkTable(saved, third);
+                inOrder.verify(orderTableService).occupyAll(saved);
+        }
+
+        @Test
+        void createOrder_rejectsDuplicateOrOccupiedAdditionalTable() {
+                UUID primary = UUID.randomUUID();
+                UUID second = UUID.randomUUID();
+
+                assertThatThrownBy(() -> orderService
+                                .createOrder(dineInOrderWithAdditionalTables(primary, List.of(second, second))))
+                                .isInstanceOf(BusinessException.class);
+                assertThatThrownBy(() -> orderService
+                                .createOrder(dineInOrderWithAdditionalTables(primary, List.of(primary))))
+                                .isInstanceOf(BusinessException.class);
+                verify(orderRepository, never()).save(any(Order.class));
+                verify(orderTableService, never()).linkTable(any(), any());
+
+                // A table already taken by another order: linkTable throws and the failure propagates
+                // out of the @Transactional createOrder, which rolls the saved order back.
+                when(orderTableService.linkTable(any(), eq(second)))
+                                .thenThrow(new BusinessException("Table T5 is currently linked to another order."));
+                assertThatThrownBy(() -> orderService
+                                .createOrder(dineInOrderWithAdditionalTables(primary, List.of(second))))
+                                .isInstanceOf(BusinessException.class)
+                                .hasMessageContaining("currently linked");
+        }
+
+        @Test
+        void addTable_onCancelledOrder_isRejected() {
+                UUID orderId = UUID.randomUUID();
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderType(OrderType.SALE)
+                                .orderStatus("CANCELLED")
+                                .paymentStatus("PENDING")
+                                .tableId(UUID.randomUUID())
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+
+                com.restaurant.pos.order.dto.OrderAddTableRequest request = new com.restaurant.pos.order.dto.OrderAddTableRequest();
+                request.setTableId(UUID.randomUUID());
+
+                assertThatThrownBy(() -> orderService.addTable(orderId, request))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("cancelled");
+                verify(orderTableService, never()).linkTable(any(), any());
+        }
+
+        @Test
+        void addTable_onOpenOrder_linksTableAndRefreshesStatus() {
+                UUID orderId = UUID.randomUUID();
+                UUID primary = UUID.randomUUID();
+                UUID extra = UUID.randomUUID();
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderType(OrderType.SALE)
+                                .orderStatus("KITCHEN")
+                                .paymentStatus("PENDING")
+                                .tableId(primary)
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+
+                com.restaurant.pos.order.dto.OrderAddTableRequest request = new com.restaurant.pos.order.dto.OrderAddTableRequest();
+                request.setTableId(extra);
+                orderService.addTable(orderId, request);
+
+                verify(orderTableService).linkTable(order, extra);
+                verify(orderTableService).occupyAll(order);
+        }
+
+        @Test
+        void removeTable_rejectsPrimary() {
+                UUID orderId = UUID.randomUUID();
+                UUID primary = UUID.randomUUID();
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderType(OrderType.SALE)
+                                .orderStatus("KITCHEN")
+                                .paymentStatus("PENDING")
+                                .tableId(primary)
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+
+                assertThatThrownBy(() -> orderService.removeTable(orderId, primary))
+                                .isInstanceOf(BusinessException.class)
+                                .hasMessageContaining("primary");
+                verify(orderTableService, never()).unlinkTable(any(), any());
+        }
+
+        private final UUID lineKey = UUID.randomUUID();
+
+        private Order editableOrderWithTable(UUID orderId, UUID tableId, UUID productId) {
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderNo("SO-1")
+                                .orderType(OrderType.SALE)
+                                .orderStatus("KITCHEN")
+                                .paymentStatus("PENDING")
+                                .revisionNumber(0)
+                                .tableId(tableId)
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+                order.addLine(com.restaurant.pos.order.domain.OrderLine.builder()
+                                .productId(productId)
+                                .clientLineId(lineKey)
+                                .productName("Tea")
+                                .quantity(BigDecimal.ONE)
+                                .unitPrice(new BigDecimal("10.00"))
+                                .build());
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+                when(sequenceService.generateNextSequence(DocumentType.SALE_ORDER)).thenReturn("SO-1");
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+                return order;
+        }
+
+        private Order revisionUpdates(UUID tableId, UUID productId, String orderStatus, String paymentStatus) {
+                Order updates = Order.builder()
+                                .orderStatus(orderStatus)
+                                .paymentStatus(paymentStatus)
+                                .tableId(tableId)
+                                .build();
+                updates.addLine(com.restaurant.pos.order.domain.OrderLine.builder()
+                                .productId(productId)
+                                .clientLineId(lineKey)
+                                .productName("Tea")
+                                .quantity(BigDecimal.valueOf(2))
+                                .unitPrice(new BigDecimal("10.00"))
+                                .build());
+                return updates;
+        }
+
+        @Test
+        void editingOrder_transfersTableLinksToRevisionBeforeTableStatusIsApplied() {
+                UUID orderId = UUID.randomUUID();
+                UUID tableId = UUID.randomUUID();
+                UUID productId = UUID.randomUUID();
+                editableOrderWithTable(orderId, tableId, productId);
+                com.restaurant.pos.table.domain.RestaurantTable table = com.restaurant.pos.table.domain.RestaurantTable
+                                .builder().id(tableId).tableNumber("T1").status("OCCUPIED").build();
+                when(tableRepository.findByIdAndClientIdAndOrgId(tableId, clientId, orgId))
+                                .thenReturn(Optional.of(table));
+
+                Order revised = orderService.updateOrder(orderId,
+                                revisionUpdates(tableId, productId, "KITCHEN", "PENDING"));
+
+                org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(orderTableService);
+                inOrder.verify(orderTableService).transferLinks(orderId, revised);
+                inOrder.verify(orderTableService).replacePrimary(revised, table);
+                inOrder.verify(orderTableService).occupyAll(revised);
+                verify(orderTableService, never()).releaseAll(any());
+        }
+
+        @Test
+        void editingOrder_toSettledRevision_skipsPrimaryReplaceAndReleasesLinks() {
+                UUID orderId = UUID.randomUUID();
+                UUID tableId = UUID.randomUUID();
+                UUID productId = UUID.randomUUID();
+                editableOrderWithTable(orderId, tableId, productId);
+                com.restaurant.pos.table.domain.RestaurantTable table = com.restaurant.pos.table.domain.RestaurantTable
+                                .builder().id(tableId).tableNumber("T1").status("OCCUPIED").build();
+                when(tableRepository.findByIdAndClientIdAndOrgId(tableId, clientId, orgId))
+                                .thenReturn(Optional.of(table));
+
+                Order revised = orderService.updateOrder(orderId,
+                                revisionUpdates(tableId, productId, "CANCELLED", "PENDING"));
+
+                org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(orderTableService);
+                inOrder.verify(orderTableService).transferLinks(orderId, revised);
+                inOrder.verify(orderTableService).releaseAll(revised);
+                verify(orderTableService, never()).replacePrimary(any(), any());
+        }
+
+        private Order stubOrder(String status) {
+                UUID orderId = UUID.randomUUID();
+                Order order = Order.builder()
+                                .id(orderId)
+                                .orderNo("ORD-" + status)
+                                .orderType(OrderType.SALE)
+                                .orderStatus(status)
+                                .paymentStatus("PENDING")
+                                .tableId(UUID.randomUUID())
+                                .build();
+                order.setClientId(clientId);
+                order.setOrgId(orgId);
+                when(orderRepository.findByIdAndClientIdAndOrgId(orderId, clientId, orgId))
+                                .thenReturn(Optional.of(order));
+                when(customerRepository.findByClientIdAndOrderLink(eq(clientId), any(), any())).thenReturn(List.of());
+                return order;
+        }
+
+        @Test
+        void ensureOrderCanChange_rejectsMergedOrder() {
+                Order merged = stubOrder("MERGED");
+
+                for (String action : List.of("bill", "settle", "cancel", "move", "add a table to")) {
+                        assertThatThrownBy(() -> orderService.ensureOrderCanChange(merged, action))
+                                        .isInstanceOf(IllegalStateException.class)
+                                        .hasMessage("Cannot " + action + " a merged order");
+                }
+        }
+
+        @Test
+        void mergedOrder_cannotBeBilledSettledEditedOrStatusPatched() {
+                Order merged = stubOrder("MERGED");
+                UUID id = merged.getId();
+
+                assertThatThrownBy(() -> orderService.billOrder(id))
+                                .isInstanceOf(IllegalStateException.class).hasMessageContaining("merged");
+                assertThatThrownBy(() -> orderService.settleOrder(id, new com.restaurant.pos.order.dto.OrderSettleRequest()))
+                                .isInstanceOf(IllegalStateException.class).hasMessageContaining("merged");
+                assertThatThrownBy(() -> orderService.completeCreditOrder(id,
+                                new com.restaurant.pos.order.dto.OrderCreditCompletionRequest()))
+                                .isInstanceOf(IllegalStateException.class).hasMessageContaining("merged");
+                Order edit = Order.builder().lines(new java.util.ArrayList<>(List.of(com.restaurant.pos.order.domain.OrderLine.builder()
+                                .productId(UUID.randomUUID()).quantity(BigDecimal.ONE).unitPrice(BigDecimal.TEN).build())))
+                                .build();
+                assertThatThrownBy(() -> orderService.updateOrder(id, edit))
+                                .isInstanceOf(IllegalStateException.class).hasMessageContaining("merged");
+                assertThatThrownBy(() -> orderService.updateOrderStatus(id, null, "PAID", null))
+                                .isInstanceOf(IllegalStateException.class).hasMessageContaining("merged");
+
+                assertThat(merged.getOrderStatus()).isEqualTo("MERGED");
+                assertThat(merged.getPaymentStatus()).isEqualTo("PENDING");
+                verify(orderRepository, never()).save(any(Order.class));
+                verify(orderRepository, never()).saveAndFlush(any(Order.class));
+                verify(invoiceRepository, never()).save(any(Invoice.class));
+                verify(paymentRepository, never()).save(any(Payment.class));
+        }
+
+        @Test
+        void statusPatch_cannotMarkAnOrderMerged() {
+                Order open = stubOrder("CONFIRMED");
+
+                assertThatThrownBy(() -> orderService.updateOrderStatus(open.getId(), "MERGED"))
+                                .isInstanceOf(BusinessException.class)
+                                .hasMessageContaining("MERGED");
+                assertThat(open.getOrderStatus()).isEqualTo("CONFIRMED");
+        }
+
+        // ── Merge: source invoice voided, target invoice re-synced ─────────
+
+        private com.restaurant.pos.order.domain.OrderLine mergeLine(String name, String total) {
+                return com.restaurant.pos.order.domain.OrderLine.builder()
+                                .id(UUID.randomUUID()).productId(UUID.randomUUID()).productName(name)
+                                .quantity(BigDecimal.ONE).unitPrice(new BigDecimal(total))
+                                .taxAmount(new BigDecimal("5.00")).discountAmount(BigDecimal.ZERO)
+                                .lineTotal(new BigDecimal(total)).taxableAmount(new BigDecimal(total))
+                                .isactive("Y").build();
+        }
+
+        @Test
+        void mergeSource_unpaidInvoiceIsReversedAndVoided() {
+                Order source = stubOrder("MERGED");
+                Invoice sourceInvoice = Invoice.builder().id(UUID.randomUUID()).orderId(source.getId())
+                                .status("UNPAID").isPaid(false).totalAmount(new BigDecimal("250.00"))
+                                .amountDue(new BigDecimal("250.00")).build();
+                when(invoiceRepository.findByOrderId(source.getId())).thenReturn(List.of(sourceInvoice));
+
+                orderService.voidUnpaidLinkedInvoices(source, "Order merged into ORD-T");
+
+                verify(accountingPostingService).reverseInvoice(sourceInvoice, "Order merged into ORD-T");
+                assertThat(sourceInvoice.getStatus()).isEqualTo("VOID");
+                assertThat(sourceInvoice.getAmountDue()).isEqualByComparingTo("0");
+                verify(invoiceRepository).save(sourceInvoice);
+        }
+
+        @Test
+        void mergeTarget_openInvoiceIsResyncedToMergedTotalsAndGetsTheMovedLines() {
+                Order target = stubOrder("CONFIRMED");
+                com.restaurant.pos.order.domain.OrderLine own = mergeLine("Tea", "100.00");
+                com.restaurant.pos.order.domain.OrderLine moved = mergeLine("Burger", "250.00");
+                target.setLines(new java.util.ArrayList<>(List.of(own, moved)));
+                target.setGrandTotal(new BigDecimal("350.00"));
+                target.setRoundOffAmount(BigDecimal.ZERO);
+                target.setTotalTaxAmount(new BigDecimal("10.00"));
+                target.setGrossAmount(new BigDecimal("350.00"));
+                target.setTotalDiscountAmount(BigDecimal.ZERO);
+
+                Invoice targetInvoice = Invoice.builder().id(UUID.randomUUID()).orderId(target.getId())
+                                .status("UNPAID").isPaid(false).totalAmount(new BigDecimal("100.00"))
+                                .amountDue(new BigDecimal("100.00")).build();
+                targetInvoice.addLine(com.restaurant.pos.invoice.domain.InvoiceLine.builder()
+                                .orderLineId(own.getId()).productId(own.getProductId()).productName("Tea")
+                                .quantity(BigDecimal.ONE).lineTotal(new BigDecimal("100.00")).isactive("Y").build());
+                Invoice oldVoid = Invoice.builder().id(UUID.randomUUID()).orderId(target.getId())
+                                .status("VOID").totalAmount(new BigDecimal("80.00")).build();
+                when(invoiceRepository.findByOrderId(target.getId())).thenReturn(List.of(oldVoid, targetInvoice));
+
+                orderService.resyncOpenInvoices(target, "Items merged from ORD-S");
+
+                assertThat(targetInvoice.getTotalAmount()).isEqualByComparingTo("350.00");
+                assertThat(targetInvoice.getAmountDue()).isEqualByComparingTo("350.00");
+                assertThat(targetInvoice.getTotalTaxAmount()).isEqualByComparingTo("10.00");
+                assertThat(targetInvoice.getTaxableAmount()).isEqualByComparingTo("350.00");
+                assertThat(targetInvoice.getLines())
+                                .extracting(com.restaurant.pos.invoice.domain.InvoiceLine::getOrderLineId)
+                                .containsExactlyInAnyOrder(own.getId(), moved.getId());
+                assertThat(targetInvoice.getLines()).allSatisfy(l -> assertThat(l.getInvoice()).isSameAs(targetInvoice));
+                verify(invoiceRepository).save(targetInvoice);
+                verify(accountingPostingService).replaceInvoiceJournal(target, targetInvoice, "Items merged from ORD-S");
+                // A voided invoice is history: never touched.
+                assertThat(oldVoid.getTotalAmount()).isEqualByComparingTo("80.00");
+                verify(invoiceRepository, never()).save(oldVoid);
         }
 }

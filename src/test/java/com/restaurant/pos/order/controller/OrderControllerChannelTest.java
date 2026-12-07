@@ -53,7 +53,8 @@ class OrderControllerChannelTest {
         productRepository = mock(ProductRepository.class);
         OrderRequestFingerprintService fingerprintService = mock(OrderRequestFingerprintService.class);
         controller = new OrderController(orderService, orderDtoMapper, mock(IdempotencyGuard.class),
-                fingerprintService, new ChannelAvailabilityGuard(productRepository));
+                fingerprintService, new ChannelAvailabilityGuard(productRepository),
+                mock(com.restaurant.pos.order.service.OrderMergeService.class));
 
         tenantId = UUID.randomUUID();
         TenantContext.setCurrentTenant(tenantId);

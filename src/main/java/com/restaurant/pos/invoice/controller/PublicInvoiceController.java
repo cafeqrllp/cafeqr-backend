@@ -19,6 +19,7 @@ import com.restaurant.pos.order.domain.PaymentSplit;
 import com.restaurant.pos.order.repository.OrderRepository;
 import com.restaurant.pos.order.repository.PaymentRepository;
 import com.restaurant.pos.order.repository.PaymentSplitRepository;
+import com.restaurant.pos.order.service.OrderTableService;
 import com.restaurant.pos.whatsapp.service.WhatsAppBillFormatter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,6 +47,7 @@ public class PublicInvoiceController {
     private final PaymentRepository paymentRepository;
     private final PaymentSplitRepository paymentSplitRepository;
     private final WhatsAppBillFormatter whatsAppBillFormatter;
+    private final OrderTableService orderTableService;
 
     /**
      * Public, unauthenticated endpoint to view a digital invoice e-receipt.
@@ -280,6 +282,7 @@ public class PublicInvoiceController {
                 .status(invoice != null ? invoice.getStatus() : (order != null && order.getOrderStatus() != null ? order.getOrderStatus() : "PAID"))
                 .fulfillmentType(fulfillment)
                 .tableNumber(tableNum)
+                .tableLabel(order != null ? orderTableService.invoiceTableLabels(List.of(order)).get(order.getId()) : null)
                 .customerName(order != null ? order.getCustomerName() : null)
                 .customerPhone(order != null ? order.getCustomerPhone() : null)
                 .customerAddress(customerAddress)

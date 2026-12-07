@@ -8,6 +8,7 @@ import com.restaurant.pos.common.util.SecurityUtils;
 import com.restaurant.pos.table.domain.RestaurantTable;
 import com.restaurant.pos.table.repository.RestaurantTableRepository;
 import com.restaurant.pos.order.repository.OrderRepository;
+import com.restaurant.pos.order.repository.OrderTableRepository;
 import com.restaurant.pos.pos.sale.query.PosCacheInvalidationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +29,7 @@ public class RestaurantTableService {
 
     private final RestaurantTableRepository tableRepository;
     private final OrderRepository orderRepository;
+    private final OrderTableRepository orderTableRepository;
     private final EmailService emailService;
     private final BranchContextService branchContext;
 
@@ -66,14 +68,29 @@ public class RestaurantTableService {
         for (RestaurantTable table : tables) {
             String status = String.valueOf(table.getStatus()).toUpperCase();
             if ("OCCUPIED".equals(status) || "BILLED".equals(status)) {
-                boolean hasLiveOrder = orderRepository.existsLiveOrderByTable(clientId, table.getOrgId(), table.getId(), table.getTableNumber());
-                if (!hasLiveOrder) {
+                if (!isHeldByLiveOrder(table, clientId)) {
                     table.setStatus("AVAILABLE");
                     tableRepository.save(table);
                 }
             }
         }
         return tables;
+    }
+
+    /**
+     * A table is held while it is the primary table of a running order, or while it has an open
+     * order_tables claim (joined table, or a merged order's table kept on the target) of a running order.
+     */
+    private boolean isHeldByLiveOrder(RestaurantTable table, UUID clientId) {
+        if (orderRepository.existsLiveOrderByTable(clientId, table.getOrgId(), table.getId(), table.getTableNumber())) {
+            return true;
+        }
+        if (table.getId() == null) {
+            return false;
+        }
+        return orderTableRepository.findByTableIdAndReleasedAtIsNull(table.getId())
+                .map(link -> orderRepository.existsLiveOrderById(clientId, link.getOrderId()))
+                .orElse(false);
     }
 
     @Transactional(readOnly = true)

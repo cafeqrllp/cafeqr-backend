@@ -14,6 +14,8 @@ import com.restaurant.pos.order.dto.OrderResponseDto;
 import com.restaurant.pos.order.dto.OrderDtoMapper;
 import com.restaurant.pos.order.dto.OrderCancelRequest;
 import com.restaurant.pos.order.dto.OrderCreditCompletionRequest;
+import com.restaurant.pos.order.dto.OrderAddTableRequest;
+import com.restaurant.pos.order.dto.OrderMergeRequest;
 import com.restaurant.pos.order.dto.OrderMoveTableRequest;
 import com.restaurant.pos.order.dto.OrderPrintOptionsRequest;
 import com.restaurant.pos.order.dto.OrderSearchCriteria;
@@ -21,6 +23,7 @@ import com.restaurant.pos.order.dto.OrderSettleRequest;
 import com.restaurant.pos.order.dto.OrderSummaryDto;
 import com.restaurant.pos.order.dto.PaymentSplitResponseDto;
 import com.restaurant.pos.order.dto.OrderPaymentDto;
+import com.restaurant.pos.order.service.OrderMergeService;
 import com.restaurant.pos.order.service.OrderService;
 import com.restaurant.pos.order.service.OrderRequestFingerprintService;
 import com.restaurant.pos.order.service.ChannelAvailabilityGuard;
@@ -62,6 +65,7 @@ public class OrderController {
     private final IdempotencyGuard idempotencyGuard;
     private final OrderRequestFingerprintService fingerprintService;
     private final ChannelAvailabilityGuard channelAvailabilityGuard;
+    private final OrderMergeService orderMergeService;
 
     /**
      * Order statuses that represent financial or terminal states.
@@ -479,6 +483,62 @@ public class OrderController {
             @Parameter(description = "Target table details", required = true) @Valid @RequestBody OrderMoveTableRequest request) {
         log.info("Moving table | orderId={} | toTable={}", id, request.getTableId());
         Order savedEntity = orderService.moveTable(id, request);
+        return ResponseEntity.ok(ApiResponse.success(orderDtoMapper.toResponseDto(savedEntity)));
+    }
+
+    @PostMapping("/{id}/tables")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MANAGER', 'STAFF') or hasAuthority('ORDER_WRITE')")
+    @Operation(summary = "Add table", description = "Joins another dining table to this open order. The table is occupied until the order closes or the table is removed.")
+    @ApiResponses(value = {
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Successfully joined the table to the order"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Table is not available, already linked to another order, or the order is closed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized access", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Forbidden access", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Order not found", content = @Content)
+    })
+    public ResponseEntity<ApiResponse<OrderResponseDto>> addTable(
+            @Parameter(description = "UUID of the order to join a table to", required = true) @PathVariable UUID id,
+            @Parameter(description = "Table to join", required = true) @Valid @RequestBody OrderAddTableRequest request) {
+        log.info("Adding table | orderId={} | tableId={}", id, request.getTableId());
+        Order savedEntity = orderService.addTable(id, request);
+        return ResponseEntity.ok(ApiResponse.success(orderDtoMapper.toResponseDto(savedEntity)));
+    }
+
+    @PostMapping("/{id}/merge")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MANAGER', 'STAFF') or hasAuthority('ORDER_WRITE')")
+    @Operation(summary = "Merge orders", description = "Moves the items of another running order (the source) into this order so they are paid as one bill. The source order is closed as MERGED; its tables join this order or are freed. Order-level discounts and loyalty on the source are not carried over (returned as a warning).")
+    @ApiResponses(value = {
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Successfully merged the source order into this order"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Orders cannot be merged (same order, paid or part paid, closed, stock already deducted, different branch)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized access", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Forbidden access", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Order not found", content = @Content)
+    })
+    public ResponseEntity<ApiResponse<OrderResponseDto>> mergeOrder(
+            @Parameter(description = "UUID of the order that receives the items", required = true) @PathVariable UUID id,
+            @Parameter(description = "Order to merge into this one", required = true) @Valid @RequestBody OrderMergeRequest request) {
+        log.info("Merging orders | targetOrderId={} | sourceOrderId={} | keepSourceTable={}",
+                id, request.getSourceOrderId(), request.isKeepSourceTable());
+        OrderMergeService.MergeResult result = orderMergeService.merge(id, request);
+        return ResponseEntity.ok(ApiResponse.successWithWarnings(
+                orderDtoMapper.toResponseDto(result.target()), result.warnings()));
+    }
+
+    @DeleteMapping("/{id}/tables/{tableId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MANAGER', 'STAFF') or hasAuthority('ORDER_WRITE')")
+    @Operation(summary = "Remove table", description = "Releases a joined table from this open order. The primary table cannot be removed; move the order instead.")
+    @ApiResponses(value = {
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Successfully released the table from the order"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Table is the primary table, not joined to this order, or the order is closed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized access", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Forbidden access", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Order not found", content = @Content)
+    })
+    public ResponseEntity<ApiResponse<OrderResponseDto>> removeTable(
+            @Parameter(description = "UUID of the order to release a table from", required = true) @PathVariable UUID id,
+            @Parameter(description = "UUID of the joined table to release", required = true) @PathVariable UUID tableId) {
+        log.info("Removing table | orderId={} | tableId={}", id, tableId);
+        Order savedEntity = orderService.removeTable(id, tableId);
         return ResponseEntity.ok(ApiResponse.success(orderDtoMapper.toResponseDto(savedEntity)));
     }
 

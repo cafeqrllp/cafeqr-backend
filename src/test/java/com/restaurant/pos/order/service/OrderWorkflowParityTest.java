@@ -186,7 +186,8 @@ class OrderWorkflowParityTest {
                 new OrderCalculationService(),
                 mock(com.restaurant.pos.loyalty.command.LoyaltyCommandService.class),
                 applicationContext,
-                mock(org.springframework.context.ApplicationEventPublisher.class)
+                mock(org.springframework.context.ApplicationEventPublisher.class),
+                mock(OrderTableService.class)
         );
 
         when(applicationContext.getBean(OrderService.class)).thenReturn(orderService);
