@@ -315,6 +315,8 @@ public class SystemConfigurationService {
                 .onlinePaymentEnabled(source.isOnlinePaymentEnabled())
                 .razorpayKeyId(source.getRazorpayKeyId())
                 .razorpayKeySecret(source.getRazorpayKeySecret())
+                .upiQrOnBillEnabled(source.isUpiQrOnBillEnabled())
+                .upiQrOnPosEnabled(source.isUpiQrOnPosEnabled())
                 .menuImagesEnabled(source.isMenuImagesEnabled())
                 .creditEnabled(source.isCreditEnabled())
                 .creditAllocationMode(normalizeCreditAllocationMode(source.getCreditAllocationMode()))
@@ -481,11 +483,11 @@ public class SystemConfigurationService {
         String resolvedPincode = org != null ? org.getPinCode() : (client != null ? client.getPinCode() : null);
         String resolvedTimezone = org != null ? org.getTimezone() : (client != null ? client.getTimezone() : null);
         String resolvedUpiId = (org != null && org.getUpiId() != null && !org.getUpiId().isBlank())
-                ? org.getUpiId()
-                : entity.getUpiId();
+                ? org.getUpiId().trim()
+                : null;
         String resolvedUpiPayeeName = (org != null && org.getUpiPayeeName() != null && !org.getUpiPayeeName().isBlank())
-                ? org.getUpiPayeeName()
-                : (entity.getUpiPayeeName() != null ? entity.getUpiPayeeName() : resolvedRestaurantName);
+                ? org.getUpiPayeeName().trim()
+                : resolvedRestaurantName;
 
         return ConfigurationDto.builder()
                 .onlinePaymentEnabled(entity.isOnlinePaymentEnabled())

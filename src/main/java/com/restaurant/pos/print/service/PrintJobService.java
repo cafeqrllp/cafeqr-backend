@@ -606,8 +606,12 @@ public class PrintJobService {
             }
 
             // Branch-level overrides (Organization fields take precedence)
+            String branchUpiId = "";
+            String branchUpiPayeeName = "";
             if (orgId != null) {
-                organizationRepository.findById(orgId).ifPresent(org -> {
+                var orgOpt = organizationRepository.findById(orgId);
+                if (orgOpt.isPresent()) {
+                    var org = orgOpt.get();
                     if (org.getName() != null && !org.getName().isBlank()) {
                         details.put("restaurantName", org.getName());
                         details.put("restaurant_name", org.getName());
@@ -624,8 +628,20 @@ public class PrintJobService {
                         details.put("gstin", org.getGstin());
                         details.put("gstNumber", org.getGstin());
                     }
-                });
+                    if (org.getUpiId() != null && !org.getUpiId().isBlank()) {
+                        branchUpiId = org.getUpiId().trim();
+                        if (org.getUpiPayeeName() != null && !org.getUpiPayeeName().isBlank()) {
+                            branchUpiPayeeName = org.getUpiPayeeName().trim();
+                        } else if (org.getName() != null && !org.getName().isBlank()) {
+                            branchUpiPayeeName = org.getName().trim();
+                        }
+                    }
+                }
             }
+            details.put("upiId", branchUpiId);
+            details.put("upi_id", branchUpiId);
+            details.put("upiPayeeName", branchUpiPayeeName);
+            details.put("upi_payee_name", branchUpiPayeeName);
 
             // System configuration (billFooter, etc.)
             try {

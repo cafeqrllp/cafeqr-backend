@@ -110,8 +110,8 @@ public class OrganizationService {
         organization.setLatitude(details.getLatitude());
         organization.setLongitude(details.getLongitude());
         organization.setDeliveryRadiusKm(details.getDeliveryRadiusKm());
-        organization.setUpiId(details.getUpiId());
-        organization.setUpiPayeeName(details.getUpiPayeeName());
+        organization.setUpiId(details.getUpiId() == null || details.getUpiId().isBlank() ? null : details.getUpiId().trim());
+        organization.setUpiPayeeName(details.getUpiPayeeName() == null || details.getUpiPayeeName().isBlank() ? null : details.getUpiPayeeName().trim());
         organization.setBranchCode(details.getBranchCode());
         organization.setTimezone(details.getTimezone());
         organization.setPosType(details.getPosType());
