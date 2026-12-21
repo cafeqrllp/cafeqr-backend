@@ -69,6 +69,9 @@ public class SystemConfiguration {
     private boolean purchaseEnabled;
     private boolean barcodeScannerEnabled;
     @Builder.Default
+    @Column(name = "user_guide_enabled")
+    private boolean userGuideEnabled = false;
+    @Builder.Default
     @Column(name = "payroll_enabled")
     private boolean payrollEnabled = false;
     /** "Enable MCP": lets super admins use the Ask CafeQR assistant and connect AI apps (read-only). */

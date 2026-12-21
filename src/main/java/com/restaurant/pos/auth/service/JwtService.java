@@ -28,6 +28,10 @@ public class JwtService {
     public static final String SCOPE_CLAIM = "scope";
     /** Scope of short-lived, read-only tokens issued to the CafeQR AI assistant / MCP server. */
     public static final String AI_READ_SCOPE = "ai:read";
+    /** Scope of short-lived self-serve public demo sessions (demo1@cafeqr.in). */
+    public static final String DEMO_SCOPE = "demo:sandbox";
+    /** Boolean claim flagging demo sandbox tokens in JWT payloads. */
+    public static final String DEMO_CLAIM = "demo";
     /**
      * Scope of short-lived QR table-guest tokens. They identify one table session for the customer chat in
      * cafe-qr-ai and are never accepted as a login by this backend (see JwtAuthenticationFilter).

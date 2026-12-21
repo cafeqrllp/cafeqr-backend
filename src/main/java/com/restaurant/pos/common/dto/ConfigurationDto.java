@@ -46,6 +46,8 @@ public class ConfigurationDto {
     private boolean purchaseEnabled;
     private boolean barcodeScannerEnabled;
     @Builder.Default
+    private boolean userGuideEnabled = false;
+    @Builder.Default
     private boolean payrollEnabled = false;
     @Builder.Default
     private boolean mcpEnabled = false;

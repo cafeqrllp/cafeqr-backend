@@ -89,10 +89,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             final String userEmail = jwtService.extractUsername(jwt);
             System.out.println("===> [DEBUG] JWT Filter: Extracted user: " + userEmail);
 
-            // Scoped tokens that are not logins. Fail closed: QR guest tokens and any unknown scope never
+            // Scoped tokens that are not normal logins. Fail closed: QR guest tokens and unknown scopes never
             // authenticate here. On public paths the request continues anonymously, as it would without a token.
             String scope = jwtService.extractScope(jwt);
-            if (scope != null && !JwtService.AI_READ_SCOPE.equals(scope)) {
+            if (scope != null && !JwtService.AI_READ_SCOPE.equals(scope) && !JwtService.DEMO_SCOPE.equals(scope)) {
                 if (isPublicPath(path)) {
                     filterChain.doFilter(request, response);
                 } else {
@@ -108,6 +108,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 sendErrorResponse(request, response,
                         isReadOnlyMethod(method) ? "AI assistant tokens cannot access this endpoint"
                                 : "AI assistant tokens are read-only",
+                        HttpServletResponse.SC_FORBIDDEN);
+                return;
+            }
+
+            // Public self-serve demo tokens (demo1@cafeqr.in) allow POS test-drive inside the isolated
+            // demo tenant while blocking account takeover, backups, billing, email relay, and messaging abuse.
+            if (JwtService.DEMO_SCOPE.equals(scope)
+                    && !com.restaurant.pos.auth.DemoTokenPolicy.isAllowed(method, path)) {
+                sendErrorResponse(request, response,
+                        "This action is disabled in the live demo",
                         HttpServletResponse.SC_FORBIDDEN);
                 return;
             }

@@ -33,6 +33,9 @@ public class PublicRateLimitFilter extends OncePerRequestFilter {
     @Value("${app.rate-limit.founder-per-minute:10}")
     private int founderPerMinute;
 
+    @Value("${app.rate-limit.demo-per-minute:10}")
+    private int demoPerMinute;
+
     @Value("${app.rate-limit.enabled:true}")
     private boolean enabled;
 
@@ -50,16 +53,21 @@ public class PublicRateLimitFilter extends OncePerRequestFilter {
         }
         String path = request.getRequestURI();
         // Long-lived SSE streams are capped by their own services, not by request rate.
-        return !(path.startsWith("/api/v1/public/") || path.startsWith("/api/v1/founder/"))
+        return !(path.startsWith("/api/v1/public/")
+                || path.startsWith("/api/v1/founder/")
+                || isDemoSessionPath(path))
                 || path.endsWith("/stream");
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        boolean founder = request.getRequestURI().startsWith("/api/v1/founder/");
-        int limit = founder ? founderPerMinute : publicPerMinute;
-        String key = (founder ? "f:" : "p:") + clientIp(request);
+        String uri = request.getRequestURI();
+        boolean founder = uri.startsWith("/api/v1/founder/");
+        boolean demo = isDemoSessionPath(uri);
+        int limit = founder ? founderPerMinute : (demo ? demoPerMinute : publicPerMinute);
+        String prefix = founder ? "f:" : (demo ? "d:" : "p:");
+        String key = prefix + clientIp(request);
 
         long now = System.currentTimeMillis();
         Window w = windows.compute(key, (k, cur) -> cur == null || now - cur.start >= WINDOW_MS ? new Window() : cur);
@@ -72,6 +80,10 @@ public class PublicRateLimitFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    private static boolean isDemoSessionPath(String path) {
+        return path != null && (path.equals("/api/v1/auth/demo-session") || path.startsWith("/api/v1/auth/demo-session/"));
     }
 
     /** Behind Caddy/Cloudflare the real client is in a forwarded header; the first hop is the client. */

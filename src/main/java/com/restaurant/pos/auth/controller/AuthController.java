@@ -64,6 +64,18 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @PostMapping("/demo-session")
+    public ResponseEntity<ApiResponse<AuthResponse>> demoSession(
+            HttpServletRequest servletRequest,
+            HttpServletResponse servletResponse
+    ) {
+        String ipAddress = servletRequest.getRemoteAddr();
+        String userAgent = servletRequest.getHeader("User-Agent");
+        AuthResponse response = service.createDemoSession(ipAddress, userAgent);
+        cookieUtil.createDemoAuthCookies(servletRequest, servletResponse, response.getAccessToken(), service.getDemoTokenTtlMs() / 1000L);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
     @PostMapping("/refresh")
     public ResponseEntity<ApiResponse<AuthResponse>> refresh(
             HttpServletRequest request,
@@ -182,6 +194,9 @@ public class AuthController {
     public ResponseEntity<ApiResponse<String>> forgotPassword(
             @Valid @RequestBody SendOtpRequest request
     ) {
+        if (service.isDemoEmail(request.getEmail())) {
+            throw new com.restaurant.pos.common.exception.BusinessException("Password reset is disabled for the public demo account.");
+        }
         if (!service.userExists(request.getEmail())) {
             throw new com.restaurant.pos.common.exception.BusinessException("No account found with this email");
         }

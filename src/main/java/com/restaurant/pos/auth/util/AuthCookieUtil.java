@@ -47,6 +47,23 @@ public class AuthCookieUtil {
         System.out.println("===> [DEBUG] AuthCookieUtil: Set-Cookie headers added (" + sameSitePolicy + ")");
     }
 
+    /** Sets short-lived access cookies for demo sessions and explicitly clears any stale refresh cookie. */
+    public void createDemoAuthCookies(HttpServletRequest request, HttpServletResponse response, String accessToken, long maxAgeSeconds) {
+        boolean isSecure = isSecureRequest(request);
+        String sameSitePolicy = isSecure ? "SameSite=None; Secure; Partitioned" : "SameSite=Lax";
+        long safeMaxAge = Math.max(60L, maxAgeSeconds);
+
+        response.addHeader("Set-Cookie", String.format(
+            "access_token=%s; Path=/; HttpOnly; %s; Max-Age=%d",
+            accessToken, sameSitePolicy, safeMaxAge
+        ));
+        response.addHeader("Set-Cookie", String.format(
+            "token=%s; Path=/; HttpOnly; %s; Max-Age=%d",
+            accessToken, sameSitePolicy, safeMaxAge
+        ));
+        response.addHeader("Set-Cookie", "refresh_token=; Path=/; HttpOnly; " + sameSitePolicy + "; Max-Age=0");
+    }
+
     public void clearAuthCookies(HttpServletResponse response) {
         clearAuthCookies(null, response);
     }

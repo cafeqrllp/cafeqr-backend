@@ -49,6 +49,27 @@ public class AuthService {
     private final TerminalRepository terminalRepository;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @org.springframework.beans.factory.annotation.Value("${app.demo.enabled:false}")
+    private boolean demoEnabled;
+
+    @org.springframework.beans.factory.annotation.Value("${app.demo.user-email:demo1@cafeqr.in}")
+    private String demoUserEmail;
+
+    @org.springframework.beans.factory.annotation.Value("${app.demo.token-ttl-ms:7200000}")
+    private long demoTokenTtlMs;
+
+    @org.springframework.beans.factory.annotation.Value("${app.demo.block-password-login:false}")
+    private boolean demoBlockPasswordLogin;
+
+    public long getDemoTokenTtlMs() {
+        return demoTokenTtlMs;
+    }
+
+    public boolean isDemoEmail(String email) {
+        return email != null && demoUserEmail != null && !demoUserEmail.isBlank()
+                && email.trim().equalsIgnoreCase(demoUserEmail.trim());
+    }
+
     @Transactional
     public AuthResponse register(RegisterRequest request, String ipAddress, String userAgent) {
         log.info("Starting registration for email: {}", request.getEmail());
@@ -162,6 +183,9 @@ public class AuthService {
 
     @Transactional
     public AuthResponse authenticate(AuthRequest request, String ipAddress, String userAgent) {
+        if (demoBlockPasswordLogin && isDemoEmail(request.getEmail())) {
+            throw new BusinessException("Password login is disabled for the public demo account. Please open /demo instead.");
+        }
         authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(request.getEmail(), request.getPassword())
         );
@@ -208,7 +232,35 @@ public class AuthService {
         return buildAuthResponse(user, client, ipAddress, userAgent);
     }
 
+    /** Issues a short-lived, scoped sandbox session for the public demo account (no refresh token). */
+    @Transactional
+    public AuthResponse createDemoSession(String ipAddress, String userAgent) {
+        if (!demoEnabled || demoUserEmail == null || demoUserEmail.isBlank()) {
+            throw new BusinessException("Live demo is currently disabled.");
+        }
+        String normalizedEmail = demoUserEmail.trim().toLowerCase(Locale.ROOT);
+        User user = repository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new BusinessException("Demo account is not configured yet."));
+        if (!"Y".equalsIgnoreCase(user.getIsactive())) {
+            throw new BusinessException("Demo account is currently inactive.");
+        }
+        if (user.getOrgId() != null) {
+            organizationRepository.findById(java.util.Objects.requireNonNull(user.getOrgId())).ifPresent(org -> {
+                if (!org.isActive()) {
+                    throw new BusinessException("Demo branch is currently inactive.");
+                }
+            });
+        }
+        Client client = clientRepository.findById(java.util.Objects.requireNonNull(user.getClientId()))
+                .orElseThrow(() -> new BusinessException("Demo client not found."));
+        return buildAuthResponse(user, client, ipAddress, userAgent, true);
+    }
+
     private AuthResponse buildAuthResponse(User user, Client client, String ipAddress, String userAgent) {
+        return buildAuthResponse(user, client, ipAddress, userAgent, false);
+    }
+
+    private AuthResponse buildAuthResponse(User user, Client client, String ipAddress, String userAgent, boolean isDemo) {
         // Self-heal: auto-assign user to the client's default branch if not already set
         UUID resolvedOrgId = user.getOrgId();
         if (resolvedOrgId == null) {
@@ -227,9 +279,17 @@ public class AuthService {
         extraClaims.put("terminalId", user.getTerminalId());
         extraClaims.put("userId", user.getId());
         extraClaims.put("role", user.getRoleEntity().getName());
+        if (isDemo) {
+            extraClaims.put(JwtService.SCOPE_CLAIM, JwtService.DEMO_SCOPE);
+            extraClaims.put(JwtService.DEMO_CLAIM, true);
+        }
 
-        String jwtToken = jwtService.generateToken(extraClaims, user);
-        String refreshToken = refreshTokenService.createRefreshToken(user, ipAddress, userAgent).getToken();
+        String jwtToken = isDemo
+                ? jwtService.generateToken(extraClaims, user, demoTokenTtlMs)
+                : jwtService.generateToken(extraClaims, user);
+        String refreshToken = isDemo
+                ? null
+                : refreshTokenService.createRefreshToken(user, ipAddress, userAgent).getToken();
 
         String subStatus = client.getSubscriptionStatus();
         LocalDateTime subExpiry = client.getSubscriptionExpiryDate();
@@ -284,6 +344,7 @@ public class AuthService {
                 .timezone(timezone)
                 .termsAcceptedVersion(user.getTermsAcceptedVersion())
                 .termsAcceptedAt(user.getTermsAcceptedAt())
+                .isDemo(isDemo)
                 .build();
     }
 
@@ -344,6 +405,9 @@ public class AuthService {
 
     @Transactional
     public void changePassword(String email, String currentPassword, String newPassword) {
+        if (isDemoEmail(email)) {
+            throw new BusinessException("Password changes are disabled for the public demo account.");
+        }
         var user = repository.findByEmail(email)
                 .orElseThrow(() -> new BusinessException("User not found"));
 
@@ -357,6 +421,9 @@ public class AuthService {
 
     @Transactional
     public void resetPassword(String email, String otp, String newPassword) {
+        if (isDemoEmail(email)) {
+            throw new BusinessException("Password reset is disabled for the public demo account.");
+        }
         if (!otpService.verifyOtp(email, otp)) {
             throw new BusinessException("Invalid or expired OTP");
         }

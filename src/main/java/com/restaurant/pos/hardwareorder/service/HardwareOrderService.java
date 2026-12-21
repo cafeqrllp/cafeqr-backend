@@ -17,6 +17,7 @@ import com.restaurant.pos.hardwareorder.dto.CustomerDetailsDto;
 import com.restaurant.pos.hardwareorder.dto.VerifyHardwareOrderRequest;
 import com.restaurant.pos.hardwareorder.repository.HardwareOrderRepository;
 import com.restaurant.pos.payment.dto.RazorpayOrderResponse;
+import com.restaurant.pos.payment.service.MetaCapiService;
 import com.restaurant.pos.payment.service.RazorpayService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +45,7 @@ public class HardwareOrderService {
     private final RoleRepository roleRepository;
     private final AuthService authService;
     private final PasswordEncoder passwordEncoder;
+    private final MetaCapiService metaCapiService;
 
     public Map<String, Object> createPayment(CreateHardwareOrderRequest request) {
         if (request == null || request.getPlanId() == null || request.getPlanId().isBlank()) {
@@ -170,6 +172,7 @@ public class HardwareOrderService {
 
         // Send notification email asynchronously to admin
         notifyAdminOfNewOrder(savedOrder);
+        metaCapiService.sendPurchaseAsync(savedOrder);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("orderId", savedOrder.getRazorpayOrderId());

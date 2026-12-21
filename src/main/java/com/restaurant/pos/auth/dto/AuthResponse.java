@@ -37,5 +37,6 @@ public class AuthResponse {
     private String timezone;
     private String termsAcceptedVersion;
     private java.time.LocalDateTime termsAcceptedAt;
+    private Boolean isDemo;
 }
 

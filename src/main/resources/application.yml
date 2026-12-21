@@ -114,6 +114,14 @@ app:
     project-id: ${FIREBASE_PROJECT_ID:}
     client-email: ${FIREBASE_CLIENT_EMAIL:}
     private-key: ${FIREBASE_PRIVATE_KEY:}
+  rate-limit:
+    demo-per-minute: ${APP_RATE_LIMIT_DEMO_PER_MINUTE:10}
+  demo:
+    enabled: ${DEMO_ENABLED:false}
+    user-email: ${DEMO_USER_EMAIL:demo1@cafeqr.in}
+    token-ttl-ms: ${DEMO_TOKEN_TTL_MS:7200000}
+    block-password-login: ${DEMO_BLOCK_PASSWORD_LOGIN:false}
+    reset-enabled: ${DEMO_RESET_ENABLED:false}
 
 razorpay:
   key-id: ${RAZORPAY_KEY_ID:}
@@ -149,4 +157,11 @@ integrations:
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     chat-id: ${TELEGRAM_CHAT_ID:}
     api-base-url: ${TELEGRAM_API_BASE_URL:https://api.telegram.org}
+  meta-capi:
+    enabled: ${META_CAPI_ENABLED:false}
+    dataset-id: ${META_CAPI_DATASET_ID:}
+    access-token: ${META_CAPI_ACCESS_TOKEN:}
+    api-version: ${META_CAPI_API_VERSION:v22.0}
+    test-event-code: ${META_CAPI_TEST_EVENT_CODE:}
+    event-source-url: ${META_CAPI_EVENT_SOURCE_URL:https://www.cafeqr.in/}
 
