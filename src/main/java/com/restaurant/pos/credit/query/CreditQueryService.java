@@ -1,5 +1,6 @@
 package com.restaurant.pos.credit.query;
 
+import com.restaurant.pos.accounting.repository.PaymentAllocationRepository;
 import com.restaurant.pos.common.exception.BusinessException;
 import com.restaurant.pos.common.service.CurrencyScaleService;
 import com.restaurant.pos.common.tenant.TenantContext;
@@ -63,6 +64,7 @@ public class CreditQueryService {
     private final VendorRepository vendorRepository;
     private final InvoiceRepository invoiceRepository;
     private final PaymentRepository paymentRepository;
+    private final PaymentAllocationRepository paymentAllocationRepository;
     private final com.restaurant.pos.order.repository.OrderRepository orderRepository;
     private final com.restaurant.pos.common.context.TimezoneResolver timezoneResolver;
     private final CurrencyScaleService currencyScale;
@@ -91,6 +93,8 @@ public class CreditQueryService {
             Map<UUID, BigDecimal> invoiceTotals = toMapBigDecimal(invoiceRepository.sumTotalAmountByVendorIds(clientId, orgId, vendorIds));
             Map<UUID, BigDecimal> pendingBalances = toMapBigDecimal(invoiceRepository.sumAmountDueByVendorIds(clientId, orgId, vendorIds));
             Map<UUID, BigDecimal> paidTotals = toMapBigDecimal(paymentRepository.sumPaidByVendorIds(clientId, orgId, vendorIds));
+            Map<UUID, BigDecimal> unallocatedTotals = toMapBigDecimal(
+                    paymentAllocationRepository.sumUnallocatedByPartnerIds(clientId, orgId, vendorIds, PaymentType.OUTBOUND));
             Map<UUID, Long> openCounts = toMapLong(invoiceRepository.countOpenInvoicesByVendorIds(clientId, orgId, vendorIds));
 
             return vendors.stream().map(vendor -> {
@@ -98,10 +102,11 @@ public class CreditQueryService {
                 BigDecimal invTotal = creditGuard.money(invoiceTotals.get(vendor.getId()), dp);
                 BigDecimal pendingBal = creditGuard.money(pendingBalances.get(vendor.getId()), dp);
                 BigDecimal paid = creditGuard.money(paidTotals.get(vendor.getId()), dp);
+                BigDecimal unallocated = creditGuard.money(unallocatedTotals.get(vendor.getId()), dp);
                 long openCount = openCounts.getOrDefault(vendor.getId(), 0L);
 
                 BigDecimal totalCredit = creditGuard.money(vendor.getOpeningBalance(), dp).add(invTotal);
-                BigDecimal balance = creditGuard.money(vendor.getOpeningBalance(), dp).add(pendingBal).setScale(dp, RoundingMode.HALF_UP);
+                BigDecimal balance = creditGuard.money(vendor.getOpeningBalance(), dp).add(pendingBal).subtract(unallocated).setScale(dp, RoundingMode.HALF_UP);
                 // Same rule as the purchase-order check: only an explicit 'N' is inactive.
                 String vStatus = "N".equalsIgnoreCase(vendor.getIsactive()) ? "INACTIVE" : "ACTIVE";
 
@@ -136,6 +141,8 @@ public class CreditQueryService {
         Map<UUID, BigDecimal> invoiceTotals = toMapBigDecimal(invoiceRepository.sumTotalAmountByCustomerIds(clientId, orgId, customerIds));
         Map<UUID, BigDecimal> pendingBalances = toMapBigDecimal(invoiceRepository.sumAmountDueByCustomerIds(clientId, orgId, customerIds));
         Map<UUID, BigDecimal> paidTotals = toMapBigDecimal(paymentRepository.sumPaidByCustomerIds(clientId, orgId, customerIds));
+        Map<UUID, BigDecimal> unallocatedTotals = toMapBigDecimal(
+                paymentAllocationRepository.sumUnallocatedByPartnerIds(clientId, orgId, customerIds, PaymentType.INBOUND));
         Map<UUID, Long> openCounts = toMapLong(invoiceRepository.countOpenInvoicesByCustomerIds(clientId, orgId, customerIds));
 
         return customers.stream().map(customer -> {
@@ -143,10 +150,11 @@ public class CreditQueryService {
             BigDecimal invTotal = creditGuard.money(invoiceTotals.get(customer.getId()), dp);
             BigDecimal pendingBal = creditGuard.money(pendingBalances.get(customer.getId()), dp);
             BigDecimal paid = creditGuard.money(paidTotals.get(customer.getId()), dp);
+            BigDecimal unallocated = creditGuard.money(unallocatedTotals.get(customer.getId()), dp);
             long openCount = openCounts.getOrDefault(customer.getId(), 0L);
 
             BigDecimal totalCredit = creditGuard.money(customer.getOpeningBalance(), dp).add(invTotal);
-            BigDecimal balance = creditGuard.money(customer.getOpeningBalance(), dp).add(pendingBal).setScale(dp, RoundingMode.HALF_UP);
+            BigDecimal balance = creditGuard.money(customer.getOpeningBalance(), dp).add(pendingBal).subtract(unallocated).setScale(dp, RoundingMode.HALF_UP);
 
             return CreditBPartnerDto.builder()
                     .id(customer.getId())

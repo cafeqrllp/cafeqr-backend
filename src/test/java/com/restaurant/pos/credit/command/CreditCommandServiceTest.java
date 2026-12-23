@@ -13,17 +13,21 @@ import com.restaurant.pos.credit.repository.CreditCustomerRepository;
 import com.restaurant.pos.invoice.domain.Invoice;
 import com.restaurant.pos.invoice.repository.InvoiceRepository;
 import com.restaurant.pos.order.domain.Payment;
+import com.restaurant.pos.order.domain.PaymentType;
 import com.restaurant.pos.order.repository.OrderRepository;
 import com.restaurant.pos.order.repository.PaymentRepository;
 import com.restaurant.pos.purchasing.domain.Vendor;
+import com.restaurant.pos.sequence.domain.DocumentType;
 import com.restaurant.pos.sequence.service.DocumentSequenceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.jpa.domain.Specification;
 
 import com.restaurant.pos.common.service.CurrencyScaleService;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -213,5 +217,142 @@ class CreditCommandServiceTest {
         assertThatThrownBy(() -> service.recordPayment(command))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Vendor bill does not belong to this vendor");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recordPaymentAgainstOpeningBalanceSubtractsUnallocatedAllocation() {
+        UUID customerId = UUID.randomUUID();
+        CreditCustomer customer = CreditCustomer.builder()
+                .id(customerId)
+                .name("Dr Pranav")
+                .status("ACTIVE")
+                .openingBalance(new BigDecimal("16210.00"))
+                .build();
+        customer.setClientId(clientId);
+        customer.setOrgId(orgId);
+
+        when(creditGuard.getCreditCustomerForUpdate(customerId, clientId)).thenReturn(customer);
+        when(branchContext.requireWriteOrgId(orgId)).thenReturn(orgId);
+        when(creditGuard.normalizePaymentMethod("CASH")).thenReturn("CASH");
+        when(sequenceService.generateNextSequence(DocumentType.INBOUND_PAYMENT, orgId)).thenReturn("REC-2026-0000021-HQ");
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(i -> {
+            Payment p = i.getArgument(0);
+            p.setId(UUID.randomUUID());
+            return p;
+        });
+        when(invoiceRepository.findAll(any(Specification.class))).thenReturn(List.of());
+        when(invoiceRepository.sumTotalAmountByCustomer(clientId, customerId)).thenReturn(BigDecimal.ZERO);
+        when(invoiceRepository.sumAmountDueByCustomer(clientId, customerId)).thenReturn(BigDecimal.ZERO);
+        when(paymentRepository.sumPaidByCustomer(clientId, customerId)).thenReturn(new BigDecimal("10000.00"));
+        when(paymentAllocationRepository.sumUnallocatedByPartner(clientId, customerId, PaymentType.INBOUND))
+                .thenReturn(new BigDecimal("10000.00"));
+
+        RecordPaymentCommand command = RecordPaymentCommand.builder()
+                .creditCustomerId(customerId)
+                .orgId(orgId)
+                .amount(new BigDecimal("10000.00"))
+                .paymentMethod("CASH")
+                .build();
+
+        CreditBPartnerDto result = service.recordPayment(command);
+
+        assertThat(result.getBalance()).isEqualByComparingTo("6210.00");
+        assertThat(result.getTotalCreditExtended()).isEqualByComparingTo("16210.00");
+        assertThat(result.getPaymentsReceived()).isEqualByComparingTo("10000.00");
+    }
+
+    @Test
+    void updateCustomerBalanceIncludesOpenInvoicesAndUnallocatedPayments() {
+        UUID customerId = UUID.randomUUID();
+        CreditCustomer customer = CreditCustomer.builder()
+                .id(customerId)
+                .name("Dr Pranav")
+                .status("ACTIVE")
+                .openingBalance(new BigDecimal("16210.00"))
+                .build();
+        customer.setClientId(clientId);
+        customer.setOrgId(orgId);
+
+        when(creditGuard.getCreditCustomer(customerId, clientId)).thenReturn(customer);
+        when(creditCustomerRepository.save(any(CreditCustomer.class))).thenAnswer(i -> i.getArgument(0));
+        when(invoiceRepository.sumTotalAmountByCustomer(clientId, customerId)).thenReturn(new BigDecimal("5000.00"));
+        when(invoiceRepository.sumAmountDueByCustomer(clientId, customerId)).thenReturn(new BigDecimal("2000.00"));
+        when(paymentRepository.sumPaidByCustomer(clientId, customerId)).thenReturn(new BigDecimal("13000.00"));
+        when(paymentAllocationRepository.sumUnallocatedByPartner(clientId, customerId, PaymentType.INBOUND))
+                .thenReturn(new BigDecimal("10000.00"));
+
+        CreditBPartnerDto result = service.suspendCustomer(customerId);
+
+        assertThat(result.getBalance()).isEqualByComparingTo("8210.00");
+        assertThat(result.getTotalCreditExtended()).isEqualByComparingTo("21210.00");
+    }
+
+    @Test
+    void customerBalanceAllowsNegativeWhenUnallocatedExceedsOpeningPlusDue() {
+        UUID customerId = UUID.randomUUID();
+        CreditCustomer customer = CreditCustomer.builder()
+                .id(customerId)
+                .name("Advance Customer")
+                .status("ACTIVE")
+                .openingBalance(new BigDecimal("5000.00"))
+                .build();
+        customer.setClientId(clientId);
+        customer.setOrgId(orgId);
+
+        when(creditGuard.getCreditCustomer(customerId, clientId)).thenReturn(customer);
+        when(creditCustomerRepository.save(any(CreditCustomer.class))).thenAnswer(i -> i.getArgument(0));
+        when(invoiceRepository.sumTotalAmountByCustomer(clientId, customerId)).thenReturn(BigDecimal.ZERO);
+        when(invoiceRepository.sumAmountDueByCustomer(clientId, customerId)).thenReturn(BigDecimal.ZERO);
+        when(paymentRepository.sumPaidByCustomer(clientId, customerId)).thenReturn(new BigDecimal("10000.00"));
+        when(paymentAllocationRepository.sumUnallocatedByPartner(clientId, customerId, PaymentType.INBOUND))
+                .thenReturn(new BigDecimal("10000.00"));
+
+        CreditBPartnerDto result = service.reactivateCustomer(customerId);
+
+        assertThat(result.getBalance()).isEqualByComparingTo("-5000.00");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recordVendorPaymentAgainstOpeningBalanceSubtractsUnallocatedAllocation() {
+        UUID vendorId = UUID.randomUUID();
+        Vendor vendor = Vendor.builder()
+                .id(vendorId)
+                .name("Supplier Inc")
+                .openingBalance(new BigDecimal("10000.00"))
+                .build();
+        vendor.setClientId(clientId);
+        vendor.setOrgId(orgId);
+
+        when(creditGuard.isVendor("VENDOR")).thenReturn(true);
+        when(creditGuard.getVendorForUpdate(vendorId, clientId)).thenReturn(vendor);
+        when(branchContext.requireWriteOrgId(orgId)).thenReturn(orgId);
+        when(creditGuard.normalizePaymentMethod("BANK")).thenReturn("BANK");
+        when(sequenceService.generateNextSequence(DocumentType.OUTBOUND_PAYMENT, orgId)).thenReturn("PAY-2026-0000001-HQ");
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(i -> {
+            Payment p = i.getArgument(0);
+            p.setId(UUID.randomUUID());
+            return p;
+        });
+        when(invoiceRepository.findAll(any(Specification.class))).thenReturn(List.of());
+        when(invoiceRepository.sumTotalAmountByVendor(clientId, vendorId)).thenReturn(BigDecimal.ZERO);
+        when(invoiceRepository.sumAmountDueByVendor(clientId, vendorId)).thenReturn(BigDecimal.ZERO);
+        when(paymentRepository.sumPaidByVendor(clientId, vendorId)).thenReturn(new BigDecimal("4000.00"));
+        when(paymentAllocationRepository.sumUnallocatedByPartner(clientId, vendorId, PaymentType.OUTBOUND))
+                .thenReturn(new BigDecimal("4000.00"));
+
+        RecordPaymentCommand command = RecordPaymentCommand.builder()
+                .creditCustomerId(vendorId)
+                .partnerType("VENDOR")
+                .orgId(orgId)
+                .amount(new BigDecimal("4000.00"))
+                .paymentMethod("BANK")
+                .build();
+
+        CreditBPartnerDto result = service.recordPayment(command);
+
+        assertThat(result.getBalance()).isEqualByComparingTo("6000.00");
+        assertThat(result.getTotalCreditExtended()).isEqualByComparingTo("10000.00");
     }
 }

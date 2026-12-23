@@ -658,11 +658,14 @@ public class CreditCommandService {
                 .money(invoiceRepository.sumAmountDueByCustomer(customer.getClientId(), customer.getId()), dp);
         BigDecimal paidTotal = creditGuard
                 .money(paymentRepository.sumPaidByCustomer(customer.getClientId(), customer.getId()), dp);
+        BigDecimal unallocated = creditGuard
+                .money(paymentAllocationRepository.sumUnallocatedByPartner(customer.getClientId(), customer.getId(), PaymentType.INBOUND), dp);
         long openCount = invoiceRepository.countOpenInvoicesByCustomer(customer.getClientId(), customer.getId());
 
         BigDecimal totalCredit = creditGuard.money(customer.getOpeningBalance(), dp).add(invoiceTotal);
         BigDecimal balance = creditGuard.money(customer.getOpeningBalance(), dp)
                 .add(pendingInvoiceBalance)
+                .subtract(unallocated)
                 .setScale(dp, RoundingMode.HALF_UP);
 
         return CreditBPartnerDto.builder()
@@ -691,11 +694,14 @@ public class CreditCommandService {
                 .money(invoiceRepository.sumAmountDueByVendor(vendor.getClientId(), vendor.getId()), dp);
         BigDecimal paidTotal = creditGuard
                 .money(paymentRepository.sumPaidByVendor(vendor.getClientId(), vendor.getId()), dp);
+        BigDecimal unallocated = creditGuard
+                .money(paymentAllocationRepository.sumUnallocatedByPartner(vendor.getClientId(), vendor.getId(), PaymentType.OUTBOUND), dp);
         long openCount = invoiceRepository.countOpenInvoicesByVendor(vendor.getClientId(), vendor.getId());
 
         BigDecimal totalCredit = creditGuard.money(vendor.getOpeningBalance(), dp).add(invoiceTotal);
         BigDecimal balance = creditGuard.money(vendor.getOpeningBalance(), dp)
                 .add(pendingInvoiceBalance)
+                .subtract(unallocated)
                 .setScale(dp, RoundingMode.HALF_UP);
 
         return CreditBPartnerDto.builder()
