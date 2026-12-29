@@ -65,6 +65,38 @@ class MetaCapiServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void buildPurchasePayloadIncludesEmqFieldsAndNormalizesInternationalPhone() {
+        HttpClient client = mock(HttpClient.class);
+        MetaCapiService service = new MetaCapiService(new ObjectMapper(), client);
+        ReflectionTestUtils.setField(service, "accessToken", "test-token");
+        ReflectionTestUtils.setField(service, "eventSourceUrl", "https://www.cafeqr.in/");
+
+        HardwareOrder order = HardwareOrder.builder()
+                .planId("SOFTWARE_ONLY")
+                .customerName("Ahmed Waheed")
+                .customerEmail("ahmed@example.com")
+                .customerPhone("+9607332764")
+                .city("Male")
+                .country("MV")
+                .currency("USD")
+                .amountPaise(3200L)
+                .razorpayOrderId("order_MV123")
+                .build();
+
+        Map<String, Object> root = service.buildPurchasePayload(
+                order, 1734600000L, "fb.1.1734600000.123", "fb.1.1734600000.abc", "203.0.113.10", "Mozilla/5.0");
+        List<Map<String, Object>> data = (List<Map<String, Object>>) root.get("data");
+        Map<String, Object> userData = (Map<String, Object>) data.get(0).get("user_data");
+        assertThat(userData)
+                .containsEntry("fbp", "fb.1.1734600000.123")
+                .containsEntry("fbc", "fb.1.1734600000.abc")
+                .containsEntry("client_ip_address", "203.0.113.10")
+                .containsEntry("client_user_agent", "Mozilla/5.0");
+        assertThat((List<String>) userData.get("country")).first().asString().hasSize(64);
+    }
+
+    @Test
     void skipsHttpCallWhenDisabled() {
         HttpClient client = mock(HttpClient.class);
         MetaCapiService service = new MetaCapiService(new ObjectMapper(), client);

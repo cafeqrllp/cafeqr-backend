@@ -18,4 +18,9 @@ public class CustomerDetailsDto {
     private String city;
     private String state;
     private String pincode;
+    private String country;
+    private String dialCode;
+    private String timezone;
+    private String businessName;
+    private String posType;
 }

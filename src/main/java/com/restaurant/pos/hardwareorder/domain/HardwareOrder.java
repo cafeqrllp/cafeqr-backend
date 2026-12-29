@@ -26,6 +26,9 @@ public class HardwareOrder {
     @Column(name = "plan_name", nullable = false)
     private String planName;
 
+    @Column(name = "selected_modules")
+    private String selectedModules;
+
     @Column(name = "customer_name", nullable = false)
     private String customerName;
 
@@ -49,6 +52,34 @@ public class HardwareOrder {
 
     @Column(name = "pincode")
     private String pincode;
+
+    @Column(name = "business_name")
+    private String businessName;
+
+    @Builder.Default
+    @Column(name = "pos_type")
+    private String posType = "RESTAURANT";
+
+    @Builder.Default
+    @Column(name = "country")
+    private String country = "IN";
+
+    @Column(name = "dial_code")
+    private String dialCode;
+
+    @Builder.Default
+    @Column(name = "timezone")
+    private String timezone = "Asia/Kolkata";
+
+    @Builder.Default
+    @Column(name = "local_currency_code")
+    private String localCurrencyCode = "INR";
+
+    @Column(name = "provisioned_client_id")
+    private UUID provisionedClientId;
+
+    @Column(name = "provisioned_at")
+    private LocalDateTime provisionedAt;
 
     @Column(name = "razorpay_order_id", nullable = false)
     private String razorpayOrderId;

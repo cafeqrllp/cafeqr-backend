@@ -15,4 +15,6 @@ public class VerifyHardwareOrderRequest {
     private String razorpaySignature;
     private String planId;
     private CustomerDetailsDto customer;
+    private String fbp;
+    private String fbc;
 }

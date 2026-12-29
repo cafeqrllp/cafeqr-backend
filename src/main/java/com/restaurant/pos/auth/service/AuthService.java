@@ -15,6 +15,7 @@ import com.restaurant.pos.client.domain.Client;
 import com.restaurant.pos.client.repository.ClientRepository;
 import com.restaurant.pos.client.repository.OrganizationRepository;
 import com.restaurant.pos.client.repository.TerminalRepository;
+import com.restaurant.pos.common.context.CountryDefaultsRegistry;
 import com.restaurant.pos.common.exception.BusinessException;
 import com.restaurant.pos.common.tenant.TenantContext;
 import lombok.RequiredArgsConstructor;
@@ -81,11 +82,18 @@ public class AuthService {
             throw new BusinessException("Invalid or expired OTP");
         }
 
+        CountryDefaultsRegistry.CountryDefaults countryDefaults = CountryDefaultsRegistry.resolve(request.getCountry());
+        String resolvedCountry = (request.getCountry() != null && !request.getCountry().isBlank())
+                ? countryDefaults.isoCode()
+                : request.getCountry();
+
         // 1. Create Client (Tenant)
         Client client = Client.builder()
                 .name(null) // Client/Restaurant name to be set from Client Management
                 .email(request.getEmail())
-                .country(request.getCountry())
+                .country(resolvedCountry)
+                .timezone(countryDefaults.defaultTimezone())
+                .currency(countryDefaults.currencyCode())
                 .posType(request.getPosType())
                 .subscriptionStatus("UNPAID")
                 .subscriptionExpiryDate(LocalDateTime.now())
@@ -104,7 +112,8 @@ public class AuthService {
                 .client(client)
                 .clientId(clientId)
                 .branchCode("HQ")
-                .timezone("Asia/Kolkata") // Standard default timezone
+                .timezone(countryDefaults.defaultTimezone())
+                .posType(request.getPosType())
                 .subscriptionStatus("UNPAID")
                 .subscriptionExpiryDate(LocalDateTime.now())
                 .isactive("Y")
@@ -112,7 +121,7 @@ public class AuthService {
         defaultOrg.setCreatedBy("SYSTEM");
         defaultOrg = organizationRepository.save(defaultOrg);
         log.info("Created default organization with ID: {}", defaultOrg.getId());
-        defaultCurrencyService.ensureDefaultCurrency(clientId, defaultOrg.getId());
+        defaultCurrencyService.ensureDefaultCurrency(clientId, defaultOrg.getId(), resolvedCountry);
         
         // 3. Seed Roles & Permissions for the Tenant
         seedTenantRoles(clientId, "SYSTEM");

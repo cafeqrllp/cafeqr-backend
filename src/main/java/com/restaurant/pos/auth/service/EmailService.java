@@ -164,6 +164,15 @@ public class EmailService {
         }
     }
 
+    @Async
+    public void sendAdminOrderNotification(String toEmail, String subject, String body) {
+        try {
+            sendPlainTextEmail(toEmail, subject, body, "Admin Order Notification Email");
+        } catch (Exception ex) {
+            log.warn("[EmailService] Failed to send admin order notification to {}: {}", toEmail, ex.getMessage());
+        }
+    }
+
     private void sendPlainTextEmail(String toEmail, String subject, String body, String logLabel) {
         if (shouldUseGmailApi()) {
             sendPlainTextEmailViaGmailApi(toEmail, subject, body, logLabel);
