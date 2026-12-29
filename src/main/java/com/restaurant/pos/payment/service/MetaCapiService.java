@@ -69,15 +69,24 @@ public class MetaCapiService {
 
     @Async
     public void sendPurchaseAsync(HardwareOrder order) {
-        sendPurchase(order);
+        sendPurchase(order, null, null, null, null);
+    }
+
+    @Async
+    public void sendPurchaseAsync(HardwareOrder order, String fbp, String fbc, String clientIp, String userAgent) {
+        sendPurchase(order, fbp, fbc, clientIp, userAgent);
     }
 
     void sendPurchase(HardwareOrder order) {
+        sendPurchase(order, null, null, null, null);
+    }
+
+    void sendPurchase(HardwareOrder order, String fbp, String fbc, String clientIp, String userAgent) {
         if (order == null || !enabled || isBlank(datasetId) || isBlank(accessToken)) {
             return;
         }
         try {
-            Map<String, Object> payload = buildPurchasePayload(order, Instant.now().getEpochSecond());
+            Map<String, Object> payload = buildPurchasePayload(order, Instant.now().getEpochSecond(), fbp, fbc, clientIp, userAgent);
             String version = isBlank(apiVersion) ? "v22.0" : apiVersion.trim();
             String endpoint = "https://graph.facebook.com/" + version + "/" + datasetId.trim() + "/events";
             String body = objectMapper.writeValueAsString(payload);
@@ -102,13 +111,35 @@ public class MetaCapiService {
     }
 
     Map<String, Object> buildPurchasePayload(HardwareOrder order, long eventTimeEpochSeconds) {
+        return buildPurchasePayload(order, eventTimeEpochSeconds, null, null, null, null);
+    }
+
+    Map<String, Object> buildPurchasePayload(
+            HardwareOrder order,
+            long eventTimeEpochSeconds,
+            String fbp,
+            String fbc,
+            String clientIp,
+            String userAgent) {
         Map<String, Object> userData = new LinkedHashMap<>();
         putHashed(userData, "em", normalizeText(order.getCustomerEmail()));
-        putHashed(userData, "ph", normalizeDigits(order.getCustomerPhone()));
+        putHashed(userData, "ph", normalizeDigits(order.getCustomerPhone(), order.getCurrency()));
         putHashed(userData, "fn", normalizeFirstName(order.getCustomerName()));
         putHashed(userData, "ct", normalizeText(order.getCity()));
         putHashed(userData, "zp", normalizeText(order.getPincode()));
-        putHashed(userData, "country", "in");
+        putHashed(userData, "country", normalizeText(order.getCountry()));
+        if (!isBlank(fbp)) {
+            userData.put("fbp", fbp.trim());
+        }
+        if (!isBlank(fbc)) {
+            userData.put("fbc", fbc.trim());
+        }
+        if (!isBlank(clientIp)) {
+            userData.put("client_ip_address", clientIp.trim());
+        }
+        if (!isBlank(userAgent)) {
+            userData.put("client_user_agent", userAgent.trim());
+        }
 
         Map<String, Object> customData = new LinkedHashMap<>();
         customData.put("currency", isBlank(order.getCurrency()) ? "INR" : order.getCurrency().trim().toUpperCase(Locale.ROOT));
@@ -165,12 +196,20 @@ public class MetaCapiService {
         return raw.trim().split("\\s+")[0].toLowerCase(Locale.ROOT);
     }
 
-    private static String normalizeDigits(String raw) {
+    private static String normalizeDigits(String raw, String currency) {
         if (isBlank(raw)) {
             return null;
         }
-        String digits = raw.replaceAll("\\D", "");
-        return digits.isEmpty() ? null : digits;
+        String trimmed = raw.trim();
+        String digits = trimmed.replaceAll("\\D", "");
+        if (digits.isEmpty()) {
+            return null;
+        }
+        boolean isInr = isBlank(currency) || "INR".equalsIgnoreCase(currency.trim());
+        if (!trimmed.startsWith("+") && digits.length() == 10 && isInr) {
+            return "91" + digits;
+        }
+        return digits;
     }
 
     private static boolean isBlank(String s) {

@@ -1,11 +1,9 @@
 package com.restaurant.pos.subscription.controller;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurant.pos.auth.domain.User;
 import com.restaurant.pos.common.dto.ApiResponse;
 import com.restaurant.pos.common.exception.BusinessException;
-import com.restaurant.pos.payment.service.RazorpayService;
+import com.restaurant.pos.payment.service.RazorpayWebhookDispatcher;
 import com.restaurant.pos.subscription.dto.SubscriptionActivationRequest;
 import com.restaurant.pos.subscription.dto.SubscriptionPaymentResponse;
 import com.restaurant.pos.subscription.dto.SubscriptionStatusResponse;
@@ -22,8 +20,7 @@ import java.util.UUID;
 public class SubscriptionController {
 
     private final SubscriptionService subscriptionService;
-    private final RazorpayService razorpayService;
-    private final ObjectMapper objectMapper;
+    private final RazorpayWebhookDispatcher webhookDispatcher;
 
     @GetMapping("/api/v1/subscription/status")
     public ResponseEntity<ApiResponse<SubscriptionStatusResponse>> status(Authentication authentication) {
@@ -71,24 +68,10 @@ public class SubscriptionController {
     @PostMapping("/api/v1/public/subscription/webhook")
     public ResponseEntity<String> webhook(
             @RequestBody String rawBody,
-            @RequestHeader(value = "X-Razorpay-Signature", required = false) String signature) throws Exception {
-        if (!razorpayService.verifyWebhookSignature(rawBody, signature)) {
+            @RequestHeader(value = "X-Razorpay-Signature", required = false) String signature) {
+        if (!webhookDispatcher.processWebhook(rawBody, signature)) {
             return ResponseEntity.badRequest().body("Invalid signature");
         }
-
-        JsonNode root = objectMapper.readTree(rawBody);
-        if ("payment.captured".equals(root.path("event").asText())) {
-            JsonNode paymentEntity = root.path("payload").path("payment").path("entity");
-            JsonNode notes = paymentEntity.path("notes");
-            if ("subscription".equals(notes.path("purpose").asText()) && notes.hasNonNull("client_id")) {
-                String paymentId = paymentEntity.path("id").asText();
-                String orderId = paymentEntity.path("order_id").asText();
-                long amount = paymentEntity.path("amount").asLong(0);
-                String currency = paymentEntity.path("currency").asText("INR");
-                subscriptionService.activateFromWebhook(UUID.fromString(notes.path("client_id").asText()), notes, paymentId, orderId, amount, currency);
-            }
-        }
-
         return ResponseEntity.ok("OK");
     }
 

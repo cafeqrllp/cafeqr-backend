@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurant.pos.common.exception.BusinessException;
 import com.restaurant.pos.payment.dto.RazorpayOrderResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -20,8 +21,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RazorpayService {
@@ -39,6 +42,9 @@ public class RazorpayService {
 
     @Value("${razorpay.webhook-secret:${RAZORPAY_WEBHOOK_SECRET:}}")
     private String webhookSecret;
+
+    @Value("${spring.profiles.active:local}")
+    private String activeProfiles = "local";
 
     public String getKeyId() {
         return keyId;
@@ -180,13 +186,30 @@ public class RazorpayService {
 
     public boolean verifyWebhookSignature(String rawBody, String signature) {
         if (isBlank(webhookSecret)) {
-            return true; // If no webhook secret is configured in environment, allow webhook
+            if (isLocalProfile()) {
+                log.warn("RAZORPAY_WEBHOOK_SECRET is blank in local profile; allowing unverified webhook");
+                return true;
+            }
+            log.error("RAZORPAY_WEBHOOK_SECRET is missing in non-local profile '{}'; rejecting webhook", activeProfiles);
+            return false;
         }
         if (rawBody == null || isBlank(signature)) {
             return false;
         }
         String expected = hmacSha256Hex(rawBody, webhookSecret);
         return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), signature.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private boolean isLocalProfile() {
+        if (isBlank(activeProfiles)) {
+            return true;
+        }
+        for (String profile : activeProfiles.split(",")) {
+            if ("local".equals(profile.trim().toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void ensureConfigured() {
