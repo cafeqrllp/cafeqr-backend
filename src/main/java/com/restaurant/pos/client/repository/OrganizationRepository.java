@@ -22,5 +22,8 @@ public interface OrganizationRepository extends JpaRepository<Organization, UUID
     java.util.Optional<Organization> findFirstByPhone(String phone);
     java.util.Optional<Organization> findFirstByWhatsappNumber(String whatsappNumber);
     @org.springframework.data.jpa.repository.Query("SELECT o FROM Organization o WHERE o.phone = :p OR o.whatsappNumber = :p")
-    java.util.Optional<Organization> findFirstByAnyPhone(@org.springframework.data.repository.query.Param("p") String phone);
+    List<Organization> findAllByAnyPhone(@org.springframework.data.repository.query.Param("p") String phone);
+    default java.util.Optional<Organization> findFirstByAnyPhone(String phone) {
+        return findAllByAnyPhone(phone).stream().findFirst();
+    }
 }
