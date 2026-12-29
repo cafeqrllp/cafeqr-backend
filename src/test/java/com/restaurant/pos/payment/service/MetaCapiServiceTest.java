@@ -97,6 +97,54 @@ class MetaCapiServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void buildCrmPurchasePayloadUsesSystemGeneratedSourceAndIncludesFbpFbc() {
+        HttpClient client = mock(HttpClient.class);
+        MetaCapiService service = new MetaCapiService(new ObjectMapper(), client);
+        ReflectionTestUtils.setField(service, "accessToken", "test-token");
+
+        Map<String, Object> root = service.buildCrmPurchasePayload(
+                "CQ-INV-00042",
+                349600L,
+                "INR",
+                "Shafeek Khan",
+                "Shafeek@Nilkamlhotel.in",
+                "8275746501",
+                "Nasik",
+                "KOT, CREDIT_LEDGER",
+                1734860000L,
+                "fb.1.1734860000.123",
+                "fb.1.1734860000.abc");
+
+        Map<String, Object> event = ((List<Map<String, Object>>) root.get("data")).get(0);
+        assertThat(event)
+                .containsEntry("event_name", "Purchase")
+                .containsEntry("event_id", "CQ-INV-00042")
+                .containsEntry("action_source", "system_generated")
+                .containsEntry("event_time", 1734860000L);
+
+        Map<String, Object> userData = (Map<String, Object>) event.get("user_data");
+        assertThat((List<String>) userData.get("ph")).first().asString().hasSize(64);
+        assertThat((List<String>) userData.get("em")).first().asString().hasSize(64);
+        assertThat((List<String>) userData.get("fn")).first().asString().hasSize(64);
+        assertThat((List<String>) userData.get("ln")).first().asString().hasSize(64);
+        assertThat((List<String>) userData.get("ct")).first().asString().hasSize(64);
+        assertThat((List<String>) userData.get("country")).first().asString().hasSize(64);
+        assertThat(userData)
+                .containsEntry("fbp", "fb.1.1734860000.123")
+                .containsEntry("fbc", "fb.1.1734860000.abc");
+
+        Map<String, Object> customData = (Map<String, Object>) event.get("custom_data");
+        assertThat(customData)
+                .containsEntry("event_source", "crm")
+                .containsEntry("lead_event_source", "Cafe QR CRM")
+                .containsEntry("lead_status", "Converted")
+                .containsEntry("currency", "INR")
+                .containsEntry("order_id", "CQ-INV-00042");
+        assertThat((BigDecimal) customData.get("value")).isEqualByComparingTo("3496.00");
+    }
+
+    @Test
     void skipsHttpCallWhenDisabled() {
         HttpClient client = mock(HttpClient.class);
         MetaCapiService service = new MetaCapiService(new ObjectMapper(), client);

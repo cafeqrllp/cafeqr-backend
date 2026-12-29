@@ -22,4 +22,6 @@ public class BranchActivationRequest {
     private String paymentMethod;    // UPI, BANK_TRANSFER, CASH, RAZORPAY, PENDING_INVOICE
     private String paymentNotes;     // Reference ID, notes, etc.
     private boolean recordPayment;   // Whether to record an entry in subscription_payments
+    private String currency;         // Optional ISO currency code (defaults to INR)
+    private Boolean syncToMetaCapi;  // Whether to dispatch an offline CRM Purchase event to Meta CAPI
 }

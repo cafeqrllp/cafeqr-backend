@@ -16,5 +16,8 @@ public interface ClientRepository extends JpaRepository<Client, UUID> {
     java.util.Optional<Client> findFirstByPhone(String phone);
     java.util.Optional<Client> findFirstByWhatsappNumber(String whatsappNumber);
     @org.springframework.data.jpa.repository.Query("SELECT c FROM Client c WHERE c.phone = :p OR c.whatsappNumber = :p")
-    java.util.Optional<Client> findFirstByAnyPhone(@org.springframework.data.repository.query.Param("p") String phone);
+    java.util.List<Client> findAllByAnyPhone(@org.springframework.data.repository.query.Param("p") String phone);
+    default Optional<Client> findFirstByAnyPhone(String phone) {
+        return findAllByAnyPhone(phone).stream().findFirst();
+    }
 }

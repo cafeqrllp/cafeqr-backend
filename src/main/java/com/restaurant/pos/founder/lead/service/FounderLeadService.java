@@ -11,6 +11,7 @@ import com.restaurant.pos.founder.lead.domain.FounderLeadActivity;
 import com.restaurant.pos.founder.lead.dto.*;
 import com.restaurant.pos.founder.lead.repository.FounderLeadActivityRepository;
 import com.restaurant.pos.founder.lead.repository.FounderLeadRepository;
+import com.restaurant.pos.payment.service.MetaCapiService;
 import com.restaurant.pos.subscription.domain.ClientSubscriptionModule;
 import com.restaurant.pos.subscription.domain.ModuleName;
 import com.restaurant.pos.subscription.domain.SubscriptionPayment;
@@ -39,6 +40,7 @@ public class FounderLeadService {
     private final UserRepository userRepository;
     private final ClientSubscriptionModuleRepository moduleRepository;
     private final SubscriptionPaymentRepository subscriptionPaymentRepository;
+    private final MetaCapiService metaCapiService;
 
     // ── Phone Normalization Utility ──────────────────────────────────────────
     public static String normalizePhone(String raw) {
@@ -462,17 +464,18 @@ public class FounderLeadService {
         organizationRepository.save(org);
 
         // Also ensure parent client is active
-        if (org.getClientId() != null) {
-            clientRepository.findById(org.getClientId()).ifPresent(client -> {
-                client.setActive(true);
-                if (!"ACTIVE".equalsIgnoreCase(client.getSubscriptionStatus())) {
-                    client.setSubscriptionStatus("ACTIVE");
-                }
-                if (client.getSubscriptionExpiryDate() == null || client.getSubscriptionExpiryDate().isBefore(targetExpiry)) {
-                    client.setSubscriptionExpiryDate(targetExpiry);
-                }
-                clientRepository.save(client);
-            });
+        Client parentClient = org.getClientId() != null
+                ? clientRepository.findById(org.getClientId()).orElse(null)
+                : null;
+        if (parentClient != null) {
+            parentClient.setActive(true);
+            if (!"ACTIVE".equalsIgnoreCase(parentClient.getSubscriptionStatus())) {
+                parentClient.setSubscriptionStatus("ACTIVE");
+            }
+            if (parentClient.getSubscriptionExpiryDate() == null || parentClient.getSubscriptionExpiryDate().isBefore(targetExpiry)) {
+                parentClient.setSubscriptionExpiryDate(targetExpiry);
+            }
+            clientRepository.save(parentClient);
         }
 
         // Activate requested add-on modules in client_subscription_modules
@@ -505,6 +508,8 @@ public class FounderLeadService {
                 }
             }
         }
+
+        Optional<FounderLead> linkedLeadOpt = leadRepository.findByAssignedOrgId(org.getId());
 
         // Record payment in subscription_payments if requested
         String paymentSummary = "";
@@ -541,11 +546,54 @@ public class FounderLeadService {
                     .build();
             subscriptionPaymentRepository.save(payment);
             paymentSummary = " (₹" + (req.getPaymentAmountPaise() / 100) + " recorded via " + method + ")";
+
+            if (Boolean.TRUE.equals(req.getSyncToMetaCapi())
+                    && "PAID".equals(pStatus)
+                    && !"RAZORPAY".equalsIgnoreCase(method)) {
+                FounderLead lead = linkedLeadOpt.orElse(null);
+                String custEmail = (lead != null && lead.getEmail() != null && !lead.getEmail().isBlank())
+                        ? lead.getEmail()
+                        : (parentClient != null && parentClient.getEmail() != null && !parentClient.getEmail().isBlank()
+                                ? parentClient.getEmail()
+                                : org.getEmail());
+                String lowerEmail = custEmail != null ? custEmail.trim().toLowerCase(Locale.ROOT) : "";
+                if (!"demo@cafeqr.in".equals(lowerEmail) && !"demo1@cafeqr.in".equals(lowerEmail)) {
+                    String custPhone = (lead != null && lead.getPrimaryPhone() != null && !lead.getPrimaryPhone().isBlank())
+                            ? lead.getPrimaryPhone()
+                            : (parentClient != null && parentClient.getPhone() != null && !parentClient.getPhone().isBlank()
+                                    ? parentClient.getPhone()
+                                    : org.getPhone());
+                    String custName = (lead != null && lead.getName() != null && !lead.getName().isBlank())
+                            ? lead.getName()
+                            : (parentClient != null ? parentClient.getOwnerName() : org.getName());
+                    String custCity = lead != null ? lead.getCity() : null;
+                    String effectiveCurrency = (req.getCurrency() != null && !req.getCurrency().isBlank())
+                            ? req.getCurrency().trim().toUpperCase(Locale.ROOT)
+                            : "INR";
+                    String leadNotes = lead != null ? lead.getNotes() : null;
+                    String fbp = extractAttrToken(leadNotes, "fbp");
+                    String fbc = extractAttrToken(leadNotes, "fbc");
+                    metaCapiService.sendCrmPurchaseAsync(
+                            invoiceNo,
+                            req.getPaymentAmountPaise(),
+                            effectiveCurrency,
+                            custName,
+                            custEmail,
+                            custPhone,
+                            custCity,
+                            moduleSummary,
+                            fbp,
+                            fbc);
+                    paymentSummary += (fbp != null || fbc != null)
+                            ? " · Meta CAPI queued (with fbp/fbc)"
+                            : " · Meta CAPI queued";
+                }
+            }
         }
 
         final String finalPaymentSummary = paymentSummary;
         // Automatically update any linked lead to PAID_ACTIVE
-        leadRepository.findByAssignedOrgId(org.getId()).ifPresent(lead -> {
+        linkedLeadOpt.ifPresent(lead -> {
             lead.setStatus("PAID_ACTIVE");
             leadRepository.save(lead);
             activityRepository.save(FounderLeadActivity.builder()
@@ -680,5 +728,29 @@ public class FounderLeadService {
                 .matchedDaysLeft(daysLeft)
                 .matchedActiveModules(activeModules)
                 .build();
+    }
+
+    static String extractAttrToken(String notes, String key) {
+        if (notes == null || notes.isBlank() || key == null || key.isBlank()) {
+            return null;
+        }
+        String needle = key + "=";
+        int start = notes.indexOf(needle);
+        while (start >= 0) {
+            boolean boundaryOk = start == 0 || !Character.isLetterOrDigit(notes.charAt(start - 1));
+            if (boundaryOk) {
+                int valStart = start + needle.length();
+                int end = valStart;
+                while (end < notes.length()) {
+                    char ch = notes.charAt(end);
+                    if (ch == '|' || ch == ' ' || ch == '\n' || ch == '\r' || ch == ';') break;
+                    end++;
+                }
+                String value = notes.substring(valStart, end).trim();
+                return value.isEmpty() ? null : value;
+            }
+            start = notes.indexOf(needle, start + 1);
+        }
+        return null;
     }
 }
