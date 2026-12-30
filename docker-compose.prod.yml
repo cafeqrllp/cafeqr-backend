@@ -144,7 +144,7 @@ services:
 
   # ── WAHA Core Service (Self-Hosted WhatsApp HTTP Engine) ──
   waha:
-    image: ${WAHA_IMAGE:-devlikeapro/waha:arm}
+    image: ${WAHA_IMAGE:-devlikeapro/waha:arm-2026.11.1}
     container_name: cafeqr-waha
     restart: unless-stopped
     environment:
@@ -152,6 +152,7 @@ services:
       - WHATSAPP_DEFAULT_ENGINE=NOWEB
       - WAHA_DASHBOARD_ENABLED=false
       - WAHA_LOG_LEVEL=info
+      - NODE_OPTIONS=--max-old-space-size=1536
     volumes:
       - waha_sessions:/app/.sessions
     networks:
@@ -159,7 +160,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 2048M
 
   # ── WhatsApp Companion Gateway Adapter ──
   whatsapp-gateway:
